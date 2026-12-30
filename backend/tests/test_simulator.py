@@ -6,6 +6,7 @@ import re
 import sys
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 from uuid import uuid4
 
 import httpx
@@ -78,6 +79,66 @@ async def test_only_the_mule_rule_tells_a_ring_from_its_lookalikes(
                 assert (await simulator.send(client, API_KEY, event))["outcome"] == "allow"
 
 
+@pytest.mark.usefixtures("seeded")
+async def test_only_the_customer_can_end_a_theft_from_their_phone(
+    simulator: ModuleType, client: AsyncClient
+) -> None:
+    """Many random examples, with and without the stop."""
+    rng = random.Random(13)  # noqa: S311
+
+    async def outcomes(events: list[Any]) -> list[str]:
+        return [(await simulator.send(client, API_KEY, event))["outcome"] for event in events]
+
+    for _ in range(25):
+        unnoticed = [event for event in simulator.stolen_phone(rng) if event.type != "stop"]
+        assert set(await outcomes(unnoticed)) == {"allow"}
+        noticed = await outcomes(simulator.stolen_phone(rng))
+        at = noticed.index("stop")
+        assert set(noticed[:at]) == {"allow"}
+        assert set(noticed[at + 1 :]) == {"block"}
+
+
+def test_what_the_stop_saved_is_added_up(simulator: ModuleType) -> None:
+    events = [
+        simulator.payment("victim_1", "dev_1", 12_000),
+        simulator.Event("stop", "victim_1", "dev_1"),
+        simulator.payment("victim_1", "dev_1", 13_000),
+        simulator.payment("victim_1", "dev_1", 14_000),
+    ]
+    outcomes = ["allow", "stop", "block", "block"]
+
+    def story(sent: int) -> object:
+        """The run may be stopped at any point."""
+        return simulator.Story(
+            events,
+            attack=simulator.STOLEN_PHONE,
+            outcomes=outcomes[:sent],
+            decision_ids=["1", "", "2", "3"][:sent],
+        )
+
+    text = simulator.summary([story(4)])
+    assert "Got through before the customer stopped them  1 payment, ₹12,000\n" in text
+    assert "Blocked after that                            2 payments, ₹27,000\n" in text
+    # The rules get no credit for it.
+    lines = simulator.expected([story(4)])
+    assert (lines["Stopped"], len(lines["All fraud"])) == ([], 1)
+    assert len(lines["Stopped by the customer"]) == 2
+
+    assert "Blocked after that                            0 payments, ₹0\n" in simulator.summary(
+        [story(2)]
+    )
+    assert "stolen phone" not in simulator.summary([story(0)])
+    assert simulator.describe(events[1], {}).split()[:2] == ["victim_1", "The"]
+
+
+def test_there_is_one_stolen_phone_for_every_12_attacks(simulator: ModuleType) -> None:
+    for attacks, thefts in ((0, 0), (1, 1), (12, 1), (13, 2), (100, 9)):
+        stories = simulator.plan(random.Random(1), normal=10, attacks=attacks)  # noqa: S311
+        kinds = [story.attack for story in stories if story.attack]
+        assert kinds.count(simulator.STOLEN_PHONE) == thefts
+        assert len(kinds) == attacks + thefts
+
+
 def test_simulator_and_seed_agree_on_the_customers(simulator: ModuleType) -> None:
     assert simulator.KNOWN_CUSTOMERS == DEMO_CUSTOMERS
     assert simulator.known(7) == ("cust_0007", "dev_0007")
@@ -112,6 +173,7 @@ FIGURES = {
     "Given an extra check": "fraud_challenged",
     "Genuine payments": "genuine",
     "Genuine payments stopped": "genuine_stopped",
+    "Stopped by the customer": "stopped_by_customer",
 }
 
 
@@ -123,7 +185,7 @@ async def test_the_results_page_shows_what_the_simulator_expects(
 
     async def results() -> dict[str, tuple[int, int]]:
         body = (await analyst.get("/api/results?range=all")).json()
-        names = (*FIGURES.values(), "fraud_approved", "waiting")
+        names = (*FIGURES.values(), "fraud_approved", "waiting", "stopped_by_customer_fraud")
         return {name: (body[name]["payments"], body[name]["amount_paise"]) for name in names}
 
     await app.state.redis.set(COUNTING_SINCE_KEY, 0)
@@ -153,6 +215,8 @@ async def test_the_results_page_shows_what_the_simulator_expects(
         },
         "fraud_approved": (0, 0),
         "waiting": (0, 0),
+        # The victim reports all of them.
+        "stopped_by_customer_fraud": added["stopped_by_customer"],
     }
     # The comparison was about something in every line.
     assert all(expected.values())

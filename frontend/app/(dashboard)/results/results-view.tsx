@@ -76,7 +76,7 @@ export function ResultsView() {
           ) : (
             <div className="space-y-4">
               <Figures results={results} />
-              <Waiting waiting={results.waiting} />
+              <NotCounted results={results} />
               <Fraud results={results} range={range} />
               <Rules rules={results.rules} />
               <Limits />
@@ -139,16 +139,36 @@ function Figures({ results }: { results: Results }) {
   );
 }
 
-function Waiting({ waiting }: { waiting: PaymentTotal }) {
-  if (waiting.payments === 0) return null;
+function NotCounted({ results }: { results: Results }) {
+  const { waiting, stopped_by_customer, stopped_by_customer_fraud } = results;
+  if (waiting.payments + stopped_by_customer.payments === 0) return null;
   return (
-    <p className="text-sm text-muted-foreground">
-      Not counted: {formatCount(waiting.payments, "stopped payment")} worth{" "}
-      {formatPaise(waiting.amount_paise)} that nobody has judged yet.{" "}
-      <Link href="/cases" className="text-link hover:underline">
-        Review cases
-      </Link>
-    </p>
+    <div className="space-y-1 text-sm text-muted-foreground">
+      {waiting.payments > 0 && (
+        <p>
+          Not counted: {formatCount(waiting.payments, "stopped payment")} worth{" "}
+          {formatPaise(waiting.amount_paise)} that nobody has judged yet.{" "}
+          <Link href="/cases" className="text-link hover:underline">
+            Review cases
+          </Link>
+        </p>
+      )}
+      {stopped_by_customer.payments > 0 && (
+        <p>
+          Not counted: {formatCount(stopped_by_customer.payments, "payment")}{" "}
+          worth {formatPaise(stopped_by_customer.amount_paise)}, blocked because
+          the customer had stopped their payments.{" "}
+          {stopped_by_customer_fraud.payments > 0 &&
+            `Of these, ${formatNumber(stopped_by_customer_fraud.payments)} worth ${formatPaise(stopped_by_customer_fraud.amount_paise)} ${stopped_by_customer_fraud.payments === 1 ? "was" : "were"} marked as fraud. `}
+          <Link
+            href="/accounts?show=stopped"
+            className="text-link hover:underline"
+          >
+            See who has payments stopped now
+          </Link>
+        </p>
+      )}
+    </div>
   );
 }
 

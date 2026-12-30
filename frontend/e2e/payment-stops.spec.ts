@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 
 import {
   newCustomer,
+  reportPayment,
   rowFor,
   sendPayment,
   signInAs,
@@ -143,4 +144,22 @@ test("a held payment can't be approved until payments are allowed again", async 
   await approve.click();
   await page.getByRole("button", { name: "Approve payment" }).click();
   await expect(page.getByText(/Approved by e2e-analyst/)).toBeVisible();
+});
+
+test("Results keeps payments blocked by a stop apart", async ({
+  page,
+  request,
+}) => {
+  const customer = newCustomer();
+  await stopPayments(request, customer);
+  const { decision_id } = await sendPayment(request, customer, 700);
+  await reportPayment(request, decision_id, "fraud");
+
+  await signInAs(page, "analyst");
+  await page.goto("/results?range=24h");
+  const line = page.getByText(/blocked because the customer had stopped/);
+  await expect(line).toContainText(/marked as fraud/);
+  await line.getByRole("link").click();
+  await expect(page).toHaveURL("/accounts?show=stopped");
+  await expect(rowFor(page, customer)).toBeVisible();
 });

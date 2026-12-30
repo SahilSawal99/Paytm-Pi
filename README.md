@@ -68,13 +68,16 @@ Now open <http://localhost:3000>. After a restart of your computer, run
    Decisions appear on the page as they are made. At the end, the simulator reports how
    many attacks were caught and how much ordinary activity was stopped by mistake. The
    attacks include mule rings. The ordinary activity includes busy shops and shared dinner
-   bills, which look a little like mules and should not be stopped.
+   bills, which look a little like mules and should not be stopped. There is also a thief with a
+   stolen phone, whose payments no rule notices, until the customer stops them all.
 3. Open **Results**. At the end of its run, the simulator reports which payments were fraud, as
    victims do in real life, and prints what that adds to this page. If the page was empty
    before, its figures are the same.
 4. Choose **Allowed** under "What happened to fraud" to see the fraud that got through.
 5. Open **Cases**, choose a held payment, add a note, then approve or reject it.
-6. Sign in as the admin to edit **Rules** and read the **Audit log**.
+6. Open **Accounts** and choose "Payments stopped" to find the customer with the stolen phone.
+   Open the account to see their stop, and allow payments again.
+7. Sign in as the admin to edit **Rules** and read the **Audit log**.
 
 To judge the payments yourself, add `--no-reports`. Results then counts fraud that got through as
 genuine until you mark it.
@@ -88,10 +91,10 @@ attacked in the earlier run or their payments from both runs add up to too many.
 | Overview | Total events, approval rate, blocked amount, open cases |
 | Transactions | Every event, its decision and the reasons. Mark a payment as fraud or genuine |
 | Cases | Held and blocked payments to approve or reject, with notes |
-| Accounts | Money in and out of each account, who it came from and went to, and mule reviews |
+| Accounts | Money in and out of each account, who it came from and went to, mule reviews, and stopping a customer's payments |
 | Rules | Admins create, edit and turn rules on or off. Analysts can read them |
 | Results | Fraud stopped and missed, genuine payments stopped, how each rule did, decision time |
-| Audit log | Sign-ins, rule changes, case actions, account reviews and verdicts. Admins only |
+| Audit log | Sign-ins, rule changes, case and account actions, and verdicts. Admins only |
 
 ## Test a rule before turning it on
 
@@ -102,7 +105,8 @@ and how much fraud and how many genuine payments it would have stopped. Nothing 
 To watch a rule on new traffic first, save it switched off and test it again later. Every
 decision stores the facts the rules saw, so the result is what the rule would have decided.
 Events from before RiskShield recorded a fact are left out of tests that use it, and the
-result says how many.
+result says how many. Payments blocked by a customer's own stop are left out too, because no rule
+would have changed them.
 
 Each test compares one rule with the decisions made at the time. It can't show how
 customers or fraudsters would have reacted.
@@ -128,6 +132,33 @@ get HTTP 409.
 
 `type` can also be `login` (with `success`), `signup` or `promo` (with `promo_code`).
 Full API docs are at <http://127.0.0.1:8000/docs>.
+
+## Stop a customer's payments
+
+A customer who suspects fraud can stop all of their outgoing payments at once. Their app asks for
+it with the customer's ID, or staff choose **Stop payments** on the account's page:
+
+```bash
+curl -s http://127.0.0.1:8000/v1/payment-stops \
+  -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
+  -d '{"customer_id": "cust_demo"}'
+```
+
+- Once RiskShield has answered, no later payment by that customer gets through, even one sent at
+  the same moment. Each is blocked, whatever the rules say, and opens no case.
+- Money coming in and logins still work. Payments that already went through can't be called back.
+- A stop never ends by itself. Only staff can allow payments again, with a note on how they
+  checked that it was really the customer. Otherwise a thief with the phone could do it.
+- Payments that were already held can be rejected, but not approved until payments are allowed
+  again.
+- Sending the request again while payments are stopped changes nothing. If it is sent after staff
+  allowed payments again, they stop again.
+- A blocked payment stays blocked when it is retried with the same `Idempotency-Key`. Once payments
+  are allowed again, it needs a new key.
+- The account's page shows every stop and who made it. What staff did is in the audit log too.
+- Stopping doesn't say that earlier payments were fraud. The client or staff still do that.
+
+This stops one customer's payments, not everyone's.
 
 ## Say how a payment turned out
 
@@ -156,6 +187,7 @@ don't close a case, mark an account or change a decision.
 | Has a verdict | What the verdict says |
 | No verdict, allowed or challenged | Genuine, because nobody reports a payment that was fine |
 | No verdict, held or blocked | Not judged yet, and left out of the percentages |
+| Blocked by the customer's own stop | Not counted, whatever its verdict. Results shows these on a line of their own, with how much was fraud |
 
 - Fraud counts as stopped if it was held or blocked and staff didn't approve it. A challenge
   doesn't count as stopped, because clients don't report how it ended.
@@ -177,7 +209,7 @@ don't close a case, mark an account or change a decision.
 | Confirmed mule | Staff marked the payer or the payee as a mule | Block |
 
 If several rules match, the strongest wins: block, hold, challenge, allow. Held and
-blocked payments open a case.
+blocked payments open a case, except those blocked by the customer's own stop.
 
 ## Money through an account
 
@@ -201,7 +233,7 @@ what share of it they have passed on, including this payment.
 ## Back up and restore
 
 A backup is one file with everything in the database: events, decisions, verdicts, cases, rules,
-staff, account reviews and the audit log. You can make one while the app is running:
+staff, account reviews, payment stops and the audit log. You can make one while the app is running:
 
 ```bash
 cd backend
@@ -221,6 +253,9 @@ version of RiskShield is brought up to date.
 
 - Restoring undoes everything since the backup, including staff who were disabled, rules that
   were changed and accounts that were marked. Check those afterwards.
+- Customers who stopped their payments since the backup can pay again. You are warned before you
+  agree, and get a list of them afterwards, so you can stop their payments again. Customers whose
+  payments were allowed again since the backup are stopped again, and aren't listed.
 - Everyone has to sign in again.
 - For up to 24 hours, PostgreSQL does the counting that Redis normally does.
 - The file isn't encrypted. It holds customer activity and password hashes, so keep it private,
@@ -232,7 +267,8 @@ version of RiskShield is brought up to date.
 ## Good to know
 
 - Approval rate is allowed payments ÷ all payments, at the moment of the decision.
-  Approving a case later doesn't change it.
+  Approving a case later doesn't change it. Payments blocked by a customer's own stop count here
+  as blocked.
 - Approving or rejecting a case is recorded here. Nothing is sent to the payment system.
 - Five wrong passwords in a row lock an email for up to 15 minutes.
 - A session lasts 8 hours. Signing out ends it on the server too, so a copied cookie stops
@@ -240,7 +276,8 @@ version of RiskShield is brought up to date.
 - Each API key can ask for 100 decisions at once, then 100 per second. Over that, the answer is
   HTTP 429, with the seconds to wait in `Retry-After`. Nothing is saved, so send the same
   request again. Change the limit with `DECISIONS_PER_SECOND` in `.env`, then restart the API.
-  Reports have a separate limit of the same size, so they never get a payment refused.
+  Reports and payment stops each have a separate limit of the same size. So reports never get a
+  payment refused, and nothing else gets a stop refused.
 - Changing a `SEED_` password or key in `.env` doesn't change one that already exists.
 - Counts such as "payments in 10 minutes" come from Redis. PostgreSQL takes over while
   Redis is down, and until Redis has a full window of data again.

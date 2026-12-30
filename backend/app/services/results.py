@@ -12,7 +12,7 @@ from app.models.enums import CaseStatus, EventType, Outcome
 from app.schemas.common import PaymentTotal, TimeRange
 from app.schemas.results import ResultsResponse, RuleResult
 from app.services.time_limit import time_limit
-from app.services.verdicts import LATEST_VERDICTS, STOPPED, Truth, truth
+from app.services.verdicts import LATEST_VERDICTS, STOPPED, STOPPED_BY_CUSTOMER, Truth, truth
 
 TIME_LIMIT_MS = 10_000
 
@@ -42,16 +42,19 @@ async def _measure(session: AsyncSession, time_range: TimeRange) -> ResultsRespo
                 Decision.outcome,
                 truth().label("truth"),
                 approved.label("approved"),
+                STOPPED_BY_CUSTOMER.label("by_customer"),
                 func.count().label("payments"),
                 func.sum(Event.amount_paise).label("amount"),
             )
             .outerjoin(LATEST_VERDICTS, LATEST_VERDICTS.c.decision_id == Decision.id)
             .outerjoin(Case, Case.decision_id == Decision.id)
-            .group_by("outcome", "truth", "approved")
+            .group_by("outcome", "truth", "approved", "by_customer")
         )
     ).all()
-    fraud = [row for row in groups if row.truth == Truth.FRAUD]
-    genuine = [row for row in groups if row.truth == Truth.GENUINE]
+    by_customer = [row for row in groups if row.by_customer]
+    judged = [row for row in groups if not row.by_customer]
+    fraud = [row for row in judged if row.truth == Truth.FRAUD]
+    genuine = [row for row in judged if row.truth == Truth.GENUINE]
 
     times = (
         await session.execute(
@@ -70,7 +73,9 @@ async def _measure(session: AsyncSession, time_range: TimeRange) -> ResultsRespo
         fraud_approved=_total(r for r in fraud if r.approved),
         genuine=_total(genuine),
         genuine_stopped=_total(r for r in genuine if r.outcome in STOPPED),
-        waiting=_total(r for r in groups if r.truth == Truth.WAITING),
+        waiting=_total(r for r in judged if r.truth == Truth.WAITING),
+        stopped_by_customer=_total(by_customer),
+        stopped_by_customer_fraud=_total(r for r in by_customer if r.truth == Truth.FRAUD),
         half_decided_in_ms=times.half,
         almost_all_decided_in_ms=times.almost_all,
         rules=await _rules(session, payments),

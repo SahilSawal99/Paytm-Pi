@@ -119,7 +119,8 @@ docker compose run --rm backup python -m app.restore /app/backups/FILE.dump
 docker compose up --detach --wait
 ```
 
-It shows what is in the backup and what is there now, and asks before it changes anything.
+It shows what is in the backup and what is there now, and asks before it changes anything. It also
+warns you about customers who stopped their payments since the backup, and lists them at the end.
 
 On a new server, start RiskShield with your saved `.env`, then fetch the copies before restoring:
 

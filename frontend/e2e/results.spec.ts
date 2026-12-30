@@ -26,6 +26,8 @@ const RESULTS: Results = {
   genuine: total(4_970, 20_00_000),
   genuine_stopped: total(3, 75_000),
   waiting: total(1, 25_000),
+  stopped_by_customer: total(4, 61_000),
+  stopped_by_customer_fraud: total(3, 45_000),
   half_decided_in_ms: 2.51,
   almost_all_decided_in_ms: 8.04,
   rules: [
@@ -104,6 +106,11 @@ test("the figures are worked out as the page says", async ({ page }) => {
   await expect(
     page.getByText("Not counted: 1 stopped payment worth ₹25,000"),
   ).toBeVisible();
+  await expect(
+    page.getByText(
+      "Not counted: 4 payments worth ₹61,000, blocked because the customer had stopped their payments. Of these, 3 worth ₹45,000 were marked as fraud.",
+    ),
+  ).toBeVisible();
 
   await expect(rowFor(page, "Approved by staff")).toContainText("4₹35,00017.5%");
   await expect(rowFor(page, "Given an extra check")).toContainText(
@@ -122,6 +129,8 @@ test("without fraud reports there is nothing to claim", async ({ page }) => {
     fraud_challenged: none,
     fraud_approved: none,
     waiting: none,
+    stopped_by_customer: none,
+    stopped_by_customer_fraud: none,
   });
   // Not "0%" and not "100%".
   await expect(tile(page, "Fraud stopped")).toContainText(

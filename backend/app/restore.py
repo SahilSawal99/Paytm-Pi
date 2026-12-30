@@ -32,21 +32,38 @@ SELECT (SELECT count(*) FROM events) AS "Events",
        (SELECT count(*) FROM users) AS "Staff"
 """
 
+# As it says in app/services/payment_stops.py, the latest one counts.
+STOPPED_CUSTOMERS = """
+SELECT external_ref
+FROM customers
+JOIN (
+    SELECT DISTINCT ON (customer_id) customer_id, stopped
+    FROM payment_stops
+    ORDER BY customer_id, id DESC
+) latest ON latest.customer_id = customers.id
+WHERE stopped
+"""
+
 Summary = dict[str, Any]
 
 
 class Restored(NamedTuple):
     # The data from before, as a backup.
     previous: Path | None
+    # Customers whose payments were stopped, and aren't any more.
+    can_pay_again: list[str]
 
 
 def restore(
     settings: Settings,
     file: Path,
-    agree: Callable[[Summary, Summary], bool],
+    agree: Callable[[Summary, Summary, list[str]], bool],
     folder: Path = BACKUPS,
 ) -> Restored | None:
-    """Returns None if not agreed. If anything fails, the current database stays in place."""
+    """Returns None if not agreed. If anything fails, the current database stays in place.
+
+    `agree` gets what is in the backup, what is there now, and which customers could pay again.
+    """
     check_backup(settings, file)
     asyncio.run(_check_unused(settings))
 
@@ -56,8 +73,14 @@ def restore(
     asyncio.run(_run(settings, f"CREATE DATABASE {_quoted(loading)}"))
     try:
         _load(settings, file, loading)
+        can_pay_again = sorted(
+            asyncio.run(_stopped_customers(settings, current))
+            - asyncio.run(_stopped_customers(settings, loading))
+        )
         if not agree(
-            asyncio.run(_summary(settings, loading)), asyncio.run(_summary(settings, current))
+            asyncio.run(_summary(settings, loading)),
+            asyncio.run(_summary(settings, current)),
+            can_pay_again,
         ):
             return None
         asyncio.run(_distrust_redis_counts(settings))
@@ -66,7 +89,7 @@ def restore(
         # Does nothing after the swap, when it has its new name.
         asyncio.run(_run(settings, f"DROP DATABASE IF EXISTS {_quoted(loading)} WITH (FORCE)"))
     if not had_data:
-        return Restored(previous=None)
+        return Restored(None, can_pay_again)
 
     try:
         previous = save_backup(settings, replaced, folder, suffix="-before-restore")
@@ -75,9 +98,10 @@ def restore(
         raise BackupError(
             f"The backup is restored, but saving the data from before failed. ({reason}) "
             f"That data is still in PostgreSQL, in a database named {replaced}."
+            f"{_stop_again(can_pay_again)}"
         ) from error
     asyncio.run(_run(settings, f"DROP DATABASE {_quoted(replaced)} WITH (FORCE)"))
-    return Restored(previous)
+    return Restored(previous, can_pay_again)
 
 
 def _load(settings: Settings, file: Path, database: str) -> None:
@@ -161,13 +185,25 @@ IN_USE = "The database is in use. Stop the API and anything else connected to it
 
 async def _summary(settings: Settings, database: str) -> Summary:
     """Empty if there is no database, or nothing in it yet."""
+    rows = await _read(settings, database, "events", SUMMARY)
+    return dict(rows[0]) if rows else {}
+
+
+async def _stopped_customers(settings: Settings, database: str) -> set[str]:
+    """Empty if the database is from before payments could be stopped."""
+    rows = await _read(settings, database, "payment_stops", STOPPED_CUSTOMERS)
+    return {row["external_ref"] for row in rows}
+
+
+async def _read(settings: Settings, database: str, table: str, query: str) -> list[Any]:
+    """No rows if there is no such database, or no such table in it yet."""
     async with _connect(settings, "postgres") as connection:
         if not await _exists(connection, database):
-            return {}
-    if not await _has_table(settings, database, "events"):
-        return {}
+            return []
+    if not await _has_table(settings, database, table):
+        return []
     async with _connect(settings, database) as connection:
-        return dict(await connection.fetchrow(SUMMARY))
+        return list(await connection.fetch(query))
 
 
 async def _distrust_redis_counts(settings: Settings) -> None:
@@ -221,13 +257,31 @@ def comparison(backup: Summary, now: Summary) -> str:
     return "\n".join(lines)
 
 
-def ask(backup: Summary, now: Summary) -> bool:
+def ask(backup: Summary, now: Summary, can_pay_again: list[str]) -> bool:
     print(comparison(backup, now))
+    if can_pay_again:
+        print(
+            f"\nWARNING: {_customers(can_pay_again)} stopped payments now, but not in the backup."
+            "\nRestoring lets them pay again. You get a list of them afterwards."
+        )
     try:
         answer = input('\nReplace everything with the backup? Type "yes" to go ahead: ')
     except EOFError:
         answer = ""
     return answer.strip().lower() == "yes"
+
+
+def _customers(ids: list[str]) -> str:
+    return "1 customer has" if len(ids) == 1 else f"{len(ids):,} customers have"
+
+
+def _stop_again(customers: list[str]) -> str:
+    if not customers:
+        return ""
+    return (
+        "\n\nWARNING: these customers had stopped payments, and can pay again now. Stop them\n"
+        "again on their account page, or with POST /v1/payment-stops:\n"
+    ) + "\n".join(f"  {customer}" for customer in customers)
 
 
 def main() -> None:
@@ -245,9 +299,10 @@ def main() -> None:
         sys.exit(130)
     if restored is None:
         sys.exit("Nothing was changed.")
-    print("Restored. Start the API again. Everyone needs to sign in again.")
+    message = "Restored. Start the API again. Everyone needs to sign in again."
     if restored.previous:
-        print(f"To go back, restore the data from before: {restored.previous}")
+        message += f"\nTo go back, restore the data from before: {restored.previous}"
+    print(message + _stop_again(restored.can_pay_again))
 
 
 if __name__ == "__main__":

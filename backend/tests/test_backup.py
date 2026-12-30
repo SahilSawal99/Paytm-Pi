@@ -22,7 +22,7 @@ from app.core.migrations import alembic_config
 from app.core.security import hash_password
 from app.main import create_app
 from app.models import User
-from app.restore import Summary, comparison, restore
+from app.restore import Restored, Summary, comparison, restore
 from app.rules.counters import COUNTING_SINCE_KEY
 from app.seed import seed_api_key, seed_rules
 from tests.conftest import API_KEY
@@ -33,7 +33,7 @@ ADMIN = "admin@example.com"
 NOTE = 'ग्राहक said: "it\'s\tmine"\n\\. ₹500'  # characters that are easy to get wrong
 
 
-def yes(backup: Summary, now: Summary) -> bool:
+def yes(backup: Summary, now: Summary, can_pay_again: list[str]) -> bool:
     return True
 
 
@@ -236,7 +236,7 @@ def test_a_restored_copy_matches_the_original_and_can_be_undone(
 
     shown: list[tuple[Summary, Summary]] = []
 
-    def look_and_agree(backup: Summary, now: Summary) -> bool:
+    def look_and_agree(backup: Summary, now: Summary, can_pay_again: list[str]) -> bool:
         shown.append((backup, now))
         return True
 
@@ -259,6 +259,82 @@ def test_a_restored_copy_matches_the_original_and_can_be_undone(
 
     assert restore(own, file, yes, folder=tmp_path / "again")
     assert contents(own) == original | {"staff_sessions": []}
+
+
+def test_customers_who_stopped_payments_after_the_backup_are_listed(
+    own: Settings, tmp_path: Path
+) -> None:
+    """Otherwise a thief could carry on, and nobody would know."""
+
+    async def outcomes(*customers: str) -> list[str]:
+        async with running_app(own) as client:
+            return [(await pay(client, customer, 100))["outcome"] for customer in customers]
+
+    async def stop(*customers: str) -> None:
+        async with running_app(own) as client:
+            for customer in customers:
+                response = await client.post(
+                    "/v1/payment-stops",
+                    headers={"X-API-Key": API_KEY},
+                    json={"customer_id": customer},
+                )
+                assert response.status_code == 200
+
+    file = save_backup(own, folder=tmp_path / "saved")
+    asyncio.run(stop("cust_b", "cust_after"))
+    # This one was allowed again, so restoring doesn't change anything for them.
+    asyncio.run(stop("cust_c"))
+    run(
+        own,
+        own.postgres_db,
+        "INSERT INTO payment_stops (customer_id, stopped, changed_by, note)"
+        " SELECT c.id, false, u.id, 'n' FROM customers c, users u WHERE external_ref = 'cust_c'",
+    )
+    assert asyncio.run(outcomes("cust_b", "cust_after", "cust_stopped")) == ["block"] * 3
+
+    warned: list[list[str]] = []
+
+    def look_and_agree(backup: Summary, now: Summary, can_pay_again: list[str]) -> bool:
+        warned.append(can_pay_again)
+        return True
+
+    result = restore(own, file, look_and_agree, folder=tmp_path / "saved")
+    assert result
+    # Not cust_stopped, whose stop is in the backup too.
+    assert warned == [["cust_after", "cust_b"]] == [result.can_pay_again]
+    assert asyncio.run(outcomes("cust_b", "cust_after", "cust_stopped")) == [
+        "allow",
+        "allow",
+        "block",
+    ]
+
+    # A database from before payments could be stopped has nobody to warn about.
+    command.downgrade(alembic_config(own), "7b2e90d4c1fa")
+    result = restore(own, file, yes, folder=tmp_path / "end")
+    assert result
+    assert result.can_pay_again == []
+
+
+def test_the_warning_comes_before_the_question_and_the_list_after(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr("builtins.input", lambda question: "yes")
+    assert restore_module.ask({"Events": 1}, {"Events": 2}, [])
+    assert "WARNING" not in capsys.readouterr().out
+    assert restore_module.ask({"Events": 1}, {"Events": 2}, ["cust_a"])
+    assert "WARNING: 1 customer has stopped payments now" in capsys.readouterr().out
+    assert restore_module.ask({"Events": 1}, {"Events": 2}, ["cust_a"] * 1200)
+    assert "WARNING: 1,200 customers have stopped payments now" in capsys.readouterr().out
+
+    # Without the question too.
+    monkeypatch.setattr("sys.argv", ["restore", "some.dump", "--yes"])
+    for customers in ([], ["cust_a", "cust_b"]):
+        restored = Restored(previous=None, can_pay_again=customers)
+        monkeypatch.setattr(restore_module, "restore", lambda *_, result=restored: result)
+        restore_module.main()
+        printed = capsys.readouterr().out
+        assert ("WARNING" in printed) == bool(customers)
+    assert printed.endswith("payment-stops:\n  cust_a\n  cust_b\n")
 
 
 def test_payments_from_after_the_backup_are_not_counted(own: Settings, tmp_path: Path) -> None:
@@ -302,7 +378,9 @@ def test_an_older_backup_is_brought_up_to_date(own: Settings, tmp_path: Path) ->
 def test_a_lost_database_can_be_restored(own: Settings, backup: Path, tmp_path: Path) -> None:
     before = contents(own)
     run(own, "postgres", f'DROP DATABASE "{own.postgres_db}" WITH (FORCE)')
-    result = restore(own, backup, lambda _, now: now == {}, folder=tmp_path)
+    result = restore(
+        own, backup, lambda _, now, stopped: now == {} and stopped == [], folder=tmp_path
+    )
     assert result
     assert result.previous is None
     assert contents(own) == before | {"staff_sessions": []}
@@ -360,7 +438,7 @@ def test_a_database_in_use_is_refused(own: Settings, backup: Path, tmp_path: Pat
     # Also when the API is started again just before the swap.
     with ExitStack() as stack:
 
-        def start_the_api(backup: Summary, now: Summary) -> bool:
+        def start_the_api(backup: Summary, now: Summary, can_pay_again: list[str]) -> bool:
             stack.enter_context(in_use(own))
             return True
 
@@ -371,6 +449,12 @@ def test_a_database_in_use_is_refused(own: Settings, backup: Path, tmp_path: Pat
 def test_the_earlier_data_is_kept_if_it_cannot_be_saved(
     own: Settings, backup: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    run(
+        own,
+        own.postgres_db,
+        "INSERT INTO payment_stops (customer_id, stopped, changed_by)"
+        " SELECT c.id, true, u.id FROM customers c, users u WHERE external_ref = 'cust_b'",
+    )
     before = contents(own)
 
     def full_disk(*_: Any, **__: Any) -> Path:
@@ -381,6 +465,8 @@ def test_the_earlier_data_is_kept_if_it_cannot_be_saved(
         restore(own, backup, yes, folder=tmp_path)
     [kept] = leftovers(own)
     assert kept in str(error.value)
+    # The backup is in place, so this customer can pay again, and staff have to know.
+    assert str(error.value).endswith("payment-stops:\n  cust_b")
     assert contents(own.model_copy(update={"postgres_db": kept})) == before
     run(own, "postgres", f'DROP DATABASE "{kept}"')
 

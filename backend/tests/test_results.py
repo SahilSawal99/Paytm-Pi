@@ -15,6 +15,7 @@ from app.models import Customer, CustomerDevice, Decision, Event
 from app.services import results as service
 from tests.test_dashboard_api import HELD_AMOUNT, send
 from tests.test_payment_reviews import mark, report
+from tests.test_payment_stops import stop
 
 pytestmark = pytest.mark.usefixtures("seeded")
 
@@ -106,12 +107,19 @@ async def test_every_combination_is_counted_once(
     await report(client, await send(client, mule, amount_paise=105), "fraud")
     await send(client, mule, amount_paise=106)  # waiting
 
+    # Blocked by the customer's own stop. The last is one that a rule would have held.
+    stopped = customer()
+    await stop(client, stopped)
+    await report(client, await send(client, stopped, amount_paise=107), "fraud")
+    await mark(analyst, await send(client, stopped, amount_paise=108), "genuine")
+    await send(client, stopped, amount_paise=held + 7)
+
     found = await results(analyst)
     rules = {rule["name"]: rule for rule in found.pop("rules")}
     assert found.pop("half_decided_in_ms") > 0
     assert found.pop("almost_all_decided_in_ms") > 0
     assert found == {
-        "payments": 14,
+        "payments": 17,
         "fraud_stopped": total(held + 2, held + 3, 105),
         "fraud_challenged": total(checked + 1),
         "fraud_allowed": total(101),
@@ -119,6 +127,8 @@ async def test_every_combination_is_counted_once(
         "genuine": total(102, 103, 104, checked + 2, held + 4, held + 6),
         "genuine_stopped": total(held + 4, held + 6),
         "waiting": total(held + 1, 106),
+        "stopped_by_customer": total(107, 108, held + 7),
+        "stopped_by_customer_fraud": total(107),
     }
 
     def counts(name: str) -> tuple[int, int, int]:
@@ -184,7 +194,7 @@ async def test_no_payments_means_no_figures(client: AsyncClient, analyst: AsyncC
     await send(client, customer(), "login", success=True)
     found = await results(analyst)
     assert found["payments"] == 0
-    assert found["fraud_stopped"] == found["genuine"] == total()
+    assert found["fraud_stopped"] == found["genuine"] == found["stopped_by_customer"] == total()
     assert found["half_decided_in_ms"] is None
     assert found["almost_all_decided_in_ms"] is None
     assert len(found["rules"]) == 6
@@ -232,7 +242,8 @@ async def test_totals_add_up_over_everything_the_tests_have_made(
     app: FastAPI, analyst: AsyncClient
 ) -> None:
     found = await results(analyst, "all")
-    parts = ("fraud_stopped", "fraud_challenged", "fraud_allowed", "fraud_approved", "genuine")
+    fraud = ("fraud_stopped", "fraud_challenged", "fraud_allowed", "fraud_approved")
+    parts = (*fraud, "genuine", "waiting", "stopped_by_customer")
     async with AsyncSession(app.state.engine) as session:
         payments, amount = (
             await session.execute(
@@ -242,8 +253,8 @@ async def test_totals_add_up_over_everything_the_tests_have_made(
             )
         ).one()
     assert found["payments"] == payments
-    assert sum(found[name]["payments"] for name in (*parts, "waiting")) == payments
-    assert sum(found[name]["amount_paise"] for name in (*parts, "waiting")) == amount
+    assert sum(found[name]["payments"] for name in parts) == payments
+    assert sum(found[name]["amount_paise"] for name in parts) == amount
 
 
 async def test_invalid_periods_are_rejected(analyst: AsyncClient) -> None:

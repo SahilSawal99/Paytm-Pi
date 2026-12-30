@@ -44,6 +44,10 @@ export type Results = {
   genuine_stopped: PaymentTotal;
   /** Held or blocked, and nobody has said what they were. Not counted above. */
   waiting: PaymentTotal;
+  /** Blocked because the customer had stopped their payments. Not counted above. */
+  stopped_by_customer: PaymentTotal;
+  /** The part of it that was marked as fraud. */
+  stopped_by_customer_fraud: PaymentTotal;
   half_decided_in_ms: number | null;
   almost_all_decided_in_ms: number | null;
   /** Most matches first. */
