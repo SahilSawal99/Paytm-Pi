@@ -1,7 +1,115 @@
-export type Role = "admin" | "analyst";
+/** Shapes returned by the API. Money is always whole paise, times are always UTC. */
 
-export type CurrentUser = {
+export type Role = "admin" | "analyst";
+export type EventType = "payment" | "login" | "signup" | "promo";
+export type Outcome = "allow" | "challenge" | "hold" | "block";
+export type CaseStatus = "open" | "approved" | "rejected";
+export type RuleCategory =
+  "account_takeover" | "promo_abuse" | "transaction_fraud";
+export type Operator = "lt" | "lte" | "gt" | "gte" | "eq" | "ne";
+export type Unit = "paise" | "hours" | "count";
+
+export type CurrentUser = { id: string; email: string; role: Role };
+
+export type Page<T> = {
+  items: T[];
+  total: number;
+  page: number;
+  page_size: number;
+};
+
+export type Overview = {
+  total_events: number;
+  payments: number;
+  allowed_payments: number;
+  approval_rate: number | null;
+  blocked_amount_paise: number;
+  open_cases: number;
+};
+
+export type TransactionSummary = {
+  decision_id: string;
+  type: EventType;
+  outcome: Outcome;
+  customer_id: string;
+  device_id: string;
+  amount_paise: number | null;
+  received_at: string;
+};
+
+export type TransactionDetail = TransactionSummary & {
+  payee_id: string | null;
+  promo_code: string | null;
+  login_success: boolean | null;
+  ip: string | null;
+  occurred_at: string;
+  idempotency_key: string;
+  latency_ms: number;
+  reasons: {
+    rule_id: string;
+    rule_version: number;
+    rule: string;
+    outcome: Outcome;
+    message: string;
+  }[];
+  facts: { name: string; label: string; unit: Unit; value: number }[];
+  case: { id: string; status: CaseStatus } | null;
+};
+
+export type CaseSummary = {
   id: string;
-  email: string;
-  role: Role;
+  status: CaseStatus;
+  outcome: Outcome;
+  customer_id: string;
+  amount_paise: number;
+  rule: string;
+  created_at: string;
+  resolved_by: string | null;
+  resolved_at: string | null;
+};
+
+export type CaseDetail = {
+  id: string;
+  status: CaseStatus;
+  created_at: string;
+  resolved_by: string | null;
+  resolved_at: string | null;
+  transaction: TransactionDetail;
+  notes: { id: string; author: string; body: string; created_at: string }[];
+};
+
+export type Condition = { field: string; op: Operator; value: number };
+export type ConditionGroup = { all?: Condition[]; any?: Condition[] };
+
+export type Rule = {
+  id: string;
+  name: string;
+  category: RuleCategory;
+  event_type: EventType;
+  condition: ConditionGroup;
+  outcome: Outcome;
+  enabled: boolean;
+  version: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type RuleField = {
+  name: string;
+  label: string;
+  unit: Unit;
+  event_types: EventType[];
+};
+
+export type RuleFields = { fields: RuleField[]; operators: Operator[] };
+
+export type AuditEntry = {
+  id: string;
+  created_at: string;
+  actor: string | null;
+  action: string;
+  target_type: string | null;
+  target_id: string | null;
+  details: Record<string, unknown>;
+  ip: string | null;
 };

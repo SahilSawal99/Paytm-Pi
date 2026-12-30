@@ -1,0 +1,108 @@
+from uuid import UUID
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import Case, Customer, Decision, Device, Event
+from app.models.enums import EventType, Outcome
+from app.rules.fields import RULE_FIELDS
+from app.schemas.common import Page, PageParams, TimeRange
+from app.schemas.dashboard import (
+    CaseLink,
+    DetailedReason,
+    Fact,
+    TransactionDetail,
+    TransactionSummary,
+)
+
+
+class TransactionNotFoundError(Exception):
+    pass
+
+
+async def list_transactions(
+    session: AsyncSession,
+    page: PageParams,
+    *,
+    type: EventType | None,
+    outcome: Outcome | None,
+    customer: str | None,
+    time_range: TimeRange,
+) -> Page[TransactionSummary]:
+    query = (
+        select(Decision, Event, Customer.external_ref, Device.external_ref)
+        .join(Event, Event.id == Decision.event_id)
+        .join(Customer, Customer.id == Event.customer_id)
+        .join(Device, Device.id == Event.device_id)
+    )
+    if type:
+        query = query.where(Event.type == type)
+    if outcome:
+        query = query.where(Decision.outcome == outcome)
+    if customer:
+        query = query.where(Customer.external_ref.startswith(customer, autoescape=True))
+    if time_range.length:
+        query = query.where(Decision.created_at > func.now() - time_range.length)
+
+    total = await session.scalar(query.with_only_columns(func.count(), maintain_column_froms=True))
+    rows = await session.execute(
+        query.order_by(Decision.created_at.desc(), Decision.id.desc())
+        .offset(page.offset)
+        .limit(page.page_size)
+    )
+    return Page(
+        items=[
+            TransactionSummary(
+                decision_id=decision.id,
+                type=event.type,
+                outcome=decision.outcome,
+                customer_id=customer_ref,
+                device_id=device_ref,
+                amount_paise=event.amount_paise,
+                received_at=event.received_at,
+            )
+            for decision, event, customer_ref, device_ref in rows
+        ],
+        total=total or 0,
+        page=page.page,
+        page_size=page.page_size,
+    )
+
+
+async def get_transaction(session: AsyncSession, decision_id: UUID) -> TransactionDetail:
+    row = (
+        await session.execute(
+            select(Decision, Event, Customer.external_ref, Device.external_ref, Case)
+            .join(Event, Event.id == Decision.event_id)
+            .join(Customer, Customer.id == Event.customer_id)
+            .join(Device, Device.id == Event.device_id)
+            .outerjoin(Case, Case.decision_id == Decision.id)
+            .where(Decision.id == decision_id)
+        )
+    ).one_or_none()
+    if row is None:
+        raise TransactionNotFoundError
+    decision, event, customer_ref, device_ref, case = row
+    return TransactionDetail(
+        decision_id=decision.id,
+        type=event.type,
+        outcome=decision.outcome,
+        customer_id=customer_ref,
+        device_id=device_ref,
+        amount_paise=event.amount_paise,
+        received_at=event.received_at,
+        payee_id=event.payee_ref,
+        promo_code=event.promo_code,
+        login_success=event.login_success,
+        ip=str(event.ip) if event.ip else None,
+        occurred_at=event.occurred_at,
+        idempotency_key=event.idempotency_key,
+        latency_ms=decision.latency_ms,
+        reasons=[DetailedReason.model_validate(reason) for reason in decision.reasons],
+        facts=[
+            Fact(name=name, label=field.label, unit=field.unit, value=decision.facts[name])
+            for name, field in RULE_FIELDS.items()
+            if name in decision.facts
+        ],
+        case=CaseLink(id=case.id, status=case.status) if case else None,
+    )

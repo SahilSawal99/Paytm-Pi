@@ -1,0 +1,58 @@
+import { formatPaise } from "@/lib/format";
+import type { AuditEntry } from "@/lib/types";
+
+const CHANGED: Record<string, string> = {
+  name: "name",
+  category: "category",
+  event_type: "event type",
+  condition: "conditions",
+  outcome: "decision",
+};
+
+/** One readable sentence per entry, and where to look at the thing it's about. */
+export function describeEntry({ action, details, target_id }: AuditEntry): {
+  text: string;
+  href?: string;
+} {
+  const rule = { href: `/rules/${target_id}` };
+  const caseLink = { href: `/cases/${target_id}` };
+  const payment = () =>
+    `${formatPaise(Number(details.amount_paise))} from ${details.customer_id}`;
+
+  switch (action) {
+    case "login.succeeded":
+      return { text: "Signed in" };
+    case "login.failed":
+      return { text: `Failed to sign in as ${details.email}` };
+    case "logout":
+      return { text: "Signed out" };
+    case "rule.created":
+      return { text: `Created rule “${details.name}”`, ...rule };
+    case "rule.updated":
+      return {
+        text: `Edited rule “${details.name}”: ${changedParts(details)}`,
+        ...rule,
+      };
+    case "rule.enabled":
+      return { text: `Turned on rule “${details.name}”`, ...rule };
+    case "rule.disabled":
+      return { text: `Turned off rule “${details.name}”`, ...rule };
+    case "case.approved":
+      return { text: `Approved payment: ${payment()}`, ...caseLink };
+    case "case.rejected":
+      return { text: `Rejected payment: ${payment()}`, ...caseLink };
+    case "case.note_added":
+      return { text: "Added a note to a case", ...caseLink };
+    default:
+      return { text: action };
+  }
+}
+
+function changedParts(details: AuditEntry["details"]): string {
+  const before = (details.before ?? {}) as Record<string, unknown>;
+  const after = (details.after ?? {}) as Record<string, unknown>;
+  return Object.keys(CHANGED)
+    .filter((key) => JSON.stringify(before[key]) !== JSON.stringify(after[key]))
+    .map((key) => CHANGED[key])
+    .join(", ");
+}

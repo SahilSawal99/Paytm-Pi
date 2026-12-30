@@ -3,7 +3,16 @@ from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, Depends, FastAPI
 
-from app.api import auth, decisions, health, rules
+from app.api import (
+    audit_log,
+    auth,
+    cases,
+    decisions,
+    health,
+    overview,
+    rules,
+    transactions,
+)
 from app.api.dependencies import check_origin
 from app.core.config import Settings, get_settings
 from app.core.database import create_engine
@@ -30,8 +39,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # Everything the dashboard calls. It signs in with a cookie, so writes check the origin.
     dashboard = APIRouter(prefix="/api", dependencies=[Depends(check_origin)])
-    dashboard.include_router(auth.router)
-    dashboard.include_router(rules.router)
+    for page in (auth, overview, transactions, cases, rules, audit_log):
+        dashboard.include_router(page.router)
 
     app.include_router(health.router)
     app.include_router(decisions.router)

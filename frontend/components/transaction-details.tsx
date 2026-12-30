@@ -1,0 +1,120 @@
+import { OutcomeBadge } from "@/components/badges";
+import { DateTime } from "@/components/date-time";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { formatPaise, formatValue } from "@/lib/format";
+import { EVENT_TYPES } from "@/lib/labels";
+import type { TransactionDetail } from "@/lib/types";
+
+export function transactionTitle(
+  transaction: Pick<TransactionDetail, "type" | "amount_paise">,
+) {
+  return transaction.amount_paise === null
+    ? EVENT_TYPES[transaction.type]
+    : `Payment of ${formatPaise(transaction.amount_paise)}`;
+}
+
+export function TransactionDetails({
+  transaction,
+}: {
+  transaction: TransactionDetail;
+}) {
+  return (
+    <div className="grid gap-4 lg:grid-cols-2">
+      <Card className="lg:col-span-2">
+        <CardHeader>
+          <CardTitle>
+            <h2>Why this decision</h2>
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          {transaction.reasons.length === 0 ? (
+            <p className="text-muted-foreground">
+              No rule matched, so it was allowed.
+            </p>
+          ) : (
+            <ul className="space-y-3">
+              {transaction.reasons.map((reason) => (
+                <li
+                  key={reason.rule_id}
+                  className="flex flex-wrap items-start gap-x-3 gap-y-1"
+                >
+                  <OutcomeBadge outcome={reason.outcome} />
+                  <div className="min-w-0">
+                    <p className="font-medium">{reason.rule}</p>
+                    <p className="text-sm text-muted-foreground">
+                      {reason.message}
+                    </p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>
+            <h2>Event</h2>
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <Details
+            items={{
+              Type: EVENT_TYPES[transaction.type],
+              Customer: transaction.customer_id,
+              Device: transaction.device_id,
+              Payee: transaction.payee_id,
+              "Promo code": transaction.promo_code,
+              "Login result":
+                transaction.login_success === null
+                  ? null
+                  : transaction.login_success
+                    ? "Succeeded"
+                    : "Failed",
+              "IP address": transaction.ip,
+              Happened: <DateTime value={transaction.occurred_at} />,
+              Received: <DateTime value={transaction.received_at} />,
+              "Decided in": `${transaction.latency_ms} ms`,
+              "Decision ID": transaction.decision_id,
+              "Idempotency key": transaction.idempotency_key,
+            }}
+          />
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>
+            <h2>What the rules saw</h2>
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <Details
+            items={Object.fromEntries(
+              transaction.facts.map((fact) => [
+                fact.label,
+                formatValue(fact.value, fact.unit),
+              ]),
+            )}
+          />
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+function Details({ items }: { items: Record<string, React.ReactNode> }) {
+  return (
+    <dl className="divide-y text-sm">
+      {Object.entries(items)
+        .filter(([, value]) => value !== null)
+        .map(([label, value]) => (
+          <div key={label} className="flex justify-between gap-4 py-2">
+            <dt className="text-muted-foreground">{label}</dt>
+            <dd className="min-w-0 text-right break-words">{value}</dd>
+          </div>
+        ))}
+    </dl>
+  );
+}

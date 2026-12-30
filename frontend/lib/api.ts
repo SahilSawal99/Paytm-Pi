@@ -14,12 +14,17 @@ const UNREACHABLE = "RiskShield isn't responding. Please try again in a moment."
 /** Call the API from the browser. Throws ApiError with a message fit to show. */
 export async function api<T>(
   path: string,
-  options: { method?: "GET" | "POST" | "PUT" | "PATCH"; body?: unknown } = {},
+  options: {
+    method?: "GET" | "POST" | "PUT" | "PATCH";
+    body?: unknown;
+    signal?: AbortSignal;
+  } = {},
 ): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`/api${path}`, {
       method: options.method ?? "GET",
+      signal: options.signal,
       headers:
         options.body === undefined
           ? undefined

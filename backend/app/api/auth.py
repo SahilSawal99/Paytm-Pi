@@ -10,6 +10,7 @@ from app.services import audit
 from app.services.auth import (
     FAILURE_WINDOW,
     InvalidCredentialsError,
+    SignInBusyError,
     TooManyAttemptsError,
     sign_in,
 )
@@ -37,6 +38,12 @@ async def login(
             status.HTTP_429_TOO_MANY_REQUESTS,
             "Too many attempts. Please try again in 15 minutes.",
             headers={"Retry-After": str(int(FAILURE_WINDOW.total_seconds()))},
+        ) from None
+    except SignInBusyError:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "Another sign-in for this email is in progress. Please try again.",
+            headers={"Retry-After": "1"},
         ) from None
     await session.commit()
 

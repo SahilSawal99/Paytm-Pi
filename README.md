@@ -3,8 +3,8 @@
 A fraud decision platform. It scores payment, login, signup and promo events and
 returns allow, challenge, hold or block, with reasons. All data is synthetic.
 
-Version 1 is being built in steps. So far: database, health check, staff login,
-the decision API and rules. Dashboard pages and the simulator come next.
+Version 1 is being built in steps. So far: the decision API, rules, staff login
+and the dashboard. The simulator comes next.
 
 ## What you need
 
@@ -35,7 +35,7 @@ npm ci
 Run each in its own terminal, with Docker running:
 
 ```bash
-cd backend && uv run uvicorn --factory app.main:create_app --reload --port 8000
+cd backend && uv run python -m app --reload
 ```
 
 ```bash
@@ -49,6 +49,14 @@ grep SEED_ .env
 ```
 
 API docs are at <http://127.0.0.1:8000/docs>.
+
+| Page | What it's for |
+| --- | --- |
+| Overview | Total events, approval rate, blocked amount, open cases |
+| Transactions | Every event, its decision and the reasons |
+| Cases | Held and blocked payments to approve or reject, with notes |
+| Rules | Admins create, edit and turn rules on or off. Analysts can read them |
+| Audit log | Sign-ins, rule changes and case actions. Admins only |
 
 ## Ask for a decision
 
@@ -84,6 +92,9 @@ blocked payments open a case.
 
 ## Good to know
 
+- Approval rate is allowed payments ÷ all payments, at the moment of the decision.
+  Approving a case later doesn't change it.
+- Approving or rejecting a case is recorded here. Nothing is sent to the payment system.
 - Five wrong passwords in a row lock an email for up to 15 minutes.
 - A session lasts 8 hours. Disabling a user ends their access at once.
 - Changing a `SEED_` password or key in `.env` doesn't change one that already exists.

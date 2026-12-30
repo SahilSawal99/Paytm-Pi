@@ -50,7 +50,7 @@ RULE_FIELDS: dict[FieldName, RuleField] = {
         event_types=frozenset({EventType.PAYMENT}),
     ),
     FieldName.DEVICE_AGE_HOURS: RuleField(
-        label="Hours since this customer first used the device",
+        label="Device age for this customer",
         unit="hours",
         describe=_describe_device_age,
     ),

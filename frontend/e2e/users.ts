@@ -6,3 +6,6 @@ export const E2E_USERS = {
     password: "e2e-analyst-pass",
   },
 };
+
+export const E2E_API_KEY = "e2e-api-key-used-only-by-browser-tests";
+export const E2E_API_URL = "http://127.0.0.1:8001";

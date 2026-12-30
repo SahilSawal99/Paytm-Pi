@@ -7,6 +7,7 @@ import uvicorn
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from alembic import command
+from app.__main__ import KEEP_ALIVE_SECONDS
 from app.core.config import SeedSettings, Settings
 from app.core.database import create_engine
 from app.main import create_app
@@ -33,7 +34,12 @@ def main() -> None:
     recreate_database(settings)
     command.upgrade(alembic_config(settings), "head")
     asyncio.run(seed(settings))
-    uvicorn.run(create_app(settings), port=int(os.environ["E2E_PORT"]), log_level="warning")
+    uvicorn.run(
+        create_app(settings),
+        port=int(os.environ["E2E_PORT"]),
+        log_level="warning",
+        timeout_keep_alive=KEEP_ALIVE_SECONDS,
+    )
 
 
 if __name__ == "__main__":

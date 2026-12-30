@@ -19,6 +19,7 @@
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar: var(--sidebar);
   --color-ring: var(--ring);
+  --color-link: var(--link);
   --color-input: var(--input);
   --color-border: var(--border);
   --color-destructive: var(--destructive);
@@ -63,6 +64,7 @@
   --border: #dbe2ec;
   --input: #8593ab;
   --ring: #0077b6;
+  --link: #00669c;
   --radius: 0.625rem;
   --sidebar: #002970;
   --sidebar-foreground: #ffffff;

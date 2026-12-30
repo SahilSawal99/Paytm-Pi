@@ -119,6 +119,13 @@ async def test_parallel_guesses_cannot_pass_the_limit(
     assert (await audit_actions(app, user.email)).count("login.failed") <= 5
 
 
+async def test_simultaneous_sign_ins_to_one_account_all_work(
+    client: AsyncClient, user: User
+) -> None:
+    responses = await asyncio.gather(*(login(client, user.email) for _ in range(5)))
+    assert [response.status_code for response in responses] == [200] * 5
+
+
 async def test_disabled_user_loses_access_at_once(
     app: FastAPI, client: AsyncClient, user: User
 ) -> None:
