@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 import {
+  dialogSaved,
   newCustomer,
   reportPayment,
   rowFor,
@@ -138,6 +139,7 @@ test("a held payment can't be approved until payments are allowed again", async 
   await page.getByRole("button", { name: "Allow payments again" }).click();
   await page.getByLabel("How did you check?").fill("They came to the branch.");
   await page.getByRole("button", { name: "Allow payments", exact: true }).click();
+  await dialogSaved(page);
   await expect(page.getByText("They came to the branch.")).toBeVisible();
 
   await page.goto(casePage);

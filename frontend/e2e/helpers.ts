@@ -79,3 +79,11 @@ export async function stopPayments(
 
 export const rowFor = (page: Page, text: string): Locator =>
   page.getByRole("row").filter({ hasText: text });
+
+/**
+ * Wait until a dialog has saved and closed. The note's text alone doesn't show that, because it is
+ * in the open dialog's text box too.
+ */
+export async function dialogSaved(page: Page) {
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+}

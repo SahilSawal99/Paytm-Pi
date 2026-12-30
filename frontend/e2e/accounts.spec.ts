@@ -1,6 +1,12 @@
 import { expect, test } from "@playwright/test";
 
-import { newCustomer, rowFor, sendPayment, signInAs } from "./helpers";
+import {
+  dialogSaved,
+  newCustomer,
+  rowFor,
+  sendPayment,
+  signInAs,
+} from "./helpers";
 
 test("an analyst follows a held payment to its account and reviews it", async ({
   page,
@@ -40,6 +46,7 @@ test("an analyst follows a held payment to its account and reviews it", async ({
   await expect(confirm).toBeDisabled();
   await page.getByLabel("Why?").fill("Five strangers paid in.");
   await confirm.click();
+  await dialogSaved(page);
   await expect(page.getByText("Five strangers paid in.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Mark as mule" })).toBeHidden();
   const blocked = await sendPayment(request, senders[0], 100, account);
@@ -79,6 +86,7 @@ test("accounts can be found by state and by ID", async ({ page, request }) => {
   await page.getByRole("button", { name: "Mark as mule" }).click();
   await page.getByLabel("Why?").fill("Reported by the bank");
   await page.getByRole("button", { name: "Mark account" }).click();
+  await dialogSaved(page);
   await expect(page.getByText("Reported by the bank")).toBeVisible();
   await page.goto("/accounts?show=mule");
   await expect(rowFor(page, account)).toContainText("Confirmed mule");
