@@ -11,6 +11,8 @@ import {
 } from "@/components/ui/card";
 import { getCurrentUser } from "@/lib/session";
 
+import { Staff } from "./staff";
+
 export const metadata: Metadata = { title: "Settings" };
 
 export default async function SettingsPage() {
@@ -20,19 +22,22 @@ export default async function SettingsPage() {
   return (
     <>
       <PageHeader title="Settings" />
-      <Card className="max-w-lg">
-        <CardHeader>
-          <CardTitle>
-            <h2>Your password</h2>
-          </CardTitle>
-          <CardDescription>
-            Changing it signs you out on all your other devices.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <PasswordForm email={user.email} />
-        </CardContent>
-      </Card>
+      <div className="space-y-8">
+        <Card className="max-w-lg">
+          <CardHeader>
+            <CardTitle>
+              <h2>Your password</h2>
+            </CardTitle>
+            <CardDescription>
+              Changing it signs you out on all your other devices.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <PasswordForm email={user.email} />
+          </CardContent>
+        </Card>
+        {user.role === "admin" && <Staff ownId={user.id} />}
+      </div>
     </>
   );
 }

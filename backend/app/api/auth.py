@@ -16,13 +16,14 @@ from app.services.auth import (
     FAILURE_WINDOW,
     InvalidCredentialsError,
     PasswordExpiredError,
+    SessionEndedError,
     SignInBusyError,
     TooManyAttemptsError,
     sign_in,
     sign_out,
     start_session,
 )
-from app.services.passwords import SessionEndedError, UnsuitablePasswordError, change_password
+from app.services.passwords import UnsuitablePasswordError, change_password
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 

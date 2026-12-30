@@ -377,9 +377,16 @@ version of RiskShield is brought up to date.
 - Five wrong passwords in a row lock an email for up to 15 minutes.
 - Changing your password signs you out on your other devices. A new one needs at least 12
   characters. A wrong current password counts as a wrong sign-in.
+- Under **Settings**, admins add people, change their role, reset their password, and disable or
+  enable them. Nobody can do that to their own account, so there is always an admin left.
+- Someone who is new, enabled again or whose password was reset gets a temporary password. The
+  admin sees it once and passes it on, because RiskShield sends no emails. It works for 3 days and
+  has to be replaced after signing in. The admin could sign in with it first, so the audit log
+  shows who gave it, and every sign-in.
+- People are disabled and never deleted, and their email can't be changed. So the audit log keeps
+  saying who did what.
 - If nobody can sign in as an admin any more, run this in `backend`. It gives that person a
-  temporary password, which works for 3 days and has to be replaced after signing in:
-  `uv run python -m app.reset_password EMAIL`
+  temporary password: `uv run python -m app.reset_password EMAIL`
 - A session lasts 8 hours. Signing out ends it on the server too, so a copied cookie stops
   working. Other devices stay signed in. Disabling a user ends their access at once.
 - Each API key can ask for 100 decisions at once, then 100 per second. Over that, the answer is

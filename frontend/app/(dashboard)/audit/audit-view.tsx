@@ -17,6 +17,7 @@ import { describeEntry } from "./describe-entry";
 const CATEGORIES = {
   login: "Sign-ins",
   password: "Password changes",
+  staff: "Staff changes",
   rule: "Rule changes",
   case: "Case actions",
   account: "Account actions",

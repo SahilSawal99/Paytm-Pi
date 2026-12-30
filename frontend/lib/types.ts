@@ -20,6 +20,24 @@ export type CurrentUser = {
   must_change_password: boolean;
 };
 
+export type StaffMember = {
+  id: string;
+  email: string;
+  role: Role;
+  is_active: boolean;
+  /** Only while they have a temporary password. */
+  password_expires_at: string | null;
+  password_expired: boolean;
+  created_at: string;
+};
+
+/** The API shows it this once. Only its hash is stored. */
+export type TemporaryPassword = {
+  email: string;
+  password: string;
+  expires_at: string;
+};
+
 export type Page<T> = {
   items: T[];
   total: number;

@@ -5,18 +5,22 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from fastapi import Request
-from sqlalchemy import delete, select
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import hash_password, verify_password
 from app.models import StaffSession, User
+from app.schemas.staff import TemporaryPassword
 from app.services import audit
 from app.services.auth import (
     PASSWORD_CHANGED,
     PASSWORD_REFUSED,
     PASSWORD_RESET,
     InvalidCredentialsError,
+    SessionEndedError,
     check_attempts,
+    end_sessions,
+    find_signed_in,
     lock_email,
 )
 
@@ -28,10 +32,6 @@ LETTERS = "abcdefghjkmnpqrstuvwxyz23456789"
 
 class UnsuitablePasswordError(Exception):
     """The message says why, and is fit to show."""
-
-
-class SessionEndedError(Exception):
-    pass
 
 
 def check_new_password(new: str, current: str, email: str) -> None:
@@ -55,11 +55,7 @@ async def change_password(
     await lock_email(session, email)
     await check_attempts(session, email)
     # They may have been signed out or disabled while waiting.
-    still_there = await session.scalar(
-        select(User)
-        .join(StaffSession, StaffSession.user_id == User.id)
-        .where(StaffSession.id == session_id, User.id == user_id, User.is_active)
-    )
+    still_there = await find_signed_in(session, session_id)
     if still_there is None:
         raise SessionEndedError
 
@@ -88,17 +84,23 @@ def temporary_password() -> str:
     return "-".join("".join(secrets.choice(LETTERS) for _ in range(4)) for _ in range(4))
 
 
+async def set_temporary_password(user: User) -> TemporaryPassword:
+    """Returned here and never again, because only its hash is stored."""
+    password, expires_at = temporary_password(), datetime.now(UTC) + TEMPORARY_FOR
+    user.password_hash = await hash_password(password)
+    user.password_expires_at = expires_at
+    return TemporaryPassword(email=user.email, password=password, expires_at=expires_at)
+
+
 async def give_temporary_password(
     session: AsyncSession, request: Request | None, user: User, *, actor_id: UUID | None = None
-) -> str:
-    """Returned here and never again. The caller must hold the lock on the email, and commit.
+) -> TemporaryPassword:
+    """In place of their password. The caller must hold the lock on the email, and commit.
 
     Ends everyone's access that used the old password, and also a block after wrong guesses.
     """
-    password = temporary_password()
-    user.password_hash = await hash_password(password)
-    user.password_expires_at = datetime.now(UTC) + TEMPORARY_FOR
-    await session.execute(delete(StaffSession).where(StaffSession.user_id == user.id))
+    given = await set_temporary_password(user)
+    await end_sessions(session, user.id)
     audit.record(
         session,
         request,
@@ -108,4 +110,4 @@ async def give_temporary_password(
         target_id=user.id,
         details={"email": user.email},
     )
-    return password
+    return given

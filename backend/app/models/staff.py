@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import CheckConstraint, ForeignKey, String, true
@@ -29,6 +29,12 @@ class User(Base):
     @property
     def must_change_password(self) -> bool:
         return self.password_expires_at is not None
+
+    @property
+    def password_expired(self) -> bool:
+        """They didn't choose their own in time, so they need another temporary one."""
+        until = self.password_expires_at
+        return until is not None and until <= datetime.now(UTC)
 
 
 class StaffSession(Base):

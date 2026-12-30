@@ -23,6 +23,7 @@ export function ConfirmDialog({
   confirmLabel,
   ready = true,
   onConfirm,
+  onCancel,
   children,
 }: {
   trigger: React.ReactNode;
@@ -34,13 +35,16 @@ export function ConfirmDialog({
   /** Anything to fill in before confirming. */
   children?: React.ReactNode;
   onConfirm: () => Promise<unknown>;
+  /** Closed without doing it, perhaps because it was refused. */
+  onCancel?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function confirm(event: React.MouseEvent) {
+  async function confirm(event: React.SyntheticEvent) {
     event.preventDefault(); // keep the dialog open while working
+    if (busy || !ready) return;
     setBusy(true);
     setError(null);
     try {
@@ -62,15 +66,21 @@ export function ConfirmDialog({
         if (busy) return;
         setOpen(next);
         setError(null);
+        if (!next) onCancel?.();
       }}
     >
       <AlertDialogTrigger asChild>{trigger}</AlertDialogTrigger>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogTitle className="wrap-anywhere">{title}</AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
-        {children}
+        {/* So that Enter works in a text field. */}
+        {children && (
+          <form onSubmit={confirm} noValidate>
+            {children}
+          </form>
+        )}
         {error && (
           <Alert variant="destructive">
             <AlertDescription>{error}</AlertDescription>

@@ -6,8 +6,14 @@ import type {
   Operator,
   Outcome,
   PaymentVerdict,
+  Role,
   RuleCategory,
 } from "./types";
+
+export const ROLES: Record<Role, string> = {
+  analyst: "Analyst",
+  admin: "Admin",
+};
 
 export const EVENT_TYPES: Record<EventType, string> = {
   payment: "Payment",

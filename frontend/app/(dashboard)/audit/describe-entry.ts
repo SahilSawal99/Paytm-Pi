@@ -42,6 +42,20 @@ export function describeEntry({
         // Nobody is signed in when it's done with the command.
         text: `Gave ${details.email} a temporary password${actor ? "" : ", with the command"}`,
       };
+    case "staff.added":
+      return {
+        text: `Added ${details.email} to the staff, as an ${details.role}`,
+      };
+    case "staff.role_changed":
+      return {
+        text: `Changed ${details.email} from ${details.before} to ${details.after}`,
+      };
+    case "staff.disabled":
+      return { text: `Disabled ${details.email}` };
+    case "staff.enabled":
+      return {
+        text: `Enabled ${details.email} as an ${details.role}, with a temporary password`,
+      };
     case "rule.created":
       return { text: `Created rule “${details.name}”`, ...rule };
     case "rule.updated":

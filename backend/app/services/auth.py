@@ -16,10 +16,20 @@ LOGIN_FAILED = "login.failed"
 PASSWORD_CHANGED = "password.changed"  # noqa: S105
 PASSWORD_REFUSED = "password.refused"  # noqa: S105  # the current one was wrong when changing it
 PASSWORD_RESET = "password.reset"  # noqa: S105
+# Both come with a temporary password.
+STAFF_ADDED = "staff.added"
+STAFF_ENABLED = "staff.enabled"
 
 # Guesses. Anything else here ends a row of them.
 FAILURES = {LOGIN_FAILED, PASSWORD_REFUSED}
-ATTEMPTS = {*FAILURES, LOGIN_SUCCEEDED, PASSWORD_CHANGED, PASSWORD_RESET}
+ATTEMPTS = {
+    *FAILURES,
+    LOGIN_SUCCEEDED,
+    PASSWORD_CHANGED,
+    PASSWORD_RESET,
+    STAFF_ADDED,
+    STAFF_ENABLED,
+}
 
 MAX_FAILURES = 5
 FAILURE_WINDOW = timedelta(minutes=15)
@@ -44,6 +54,10 @@ class PasswordExpiredError(Exception):
     """It was the right one, but temporary, and wasn't replaced in time."""
 
 
+class SessionEndedError(Exception):
+    """They signed out, were disabled or got a new password in the meantime."""
+
+
 async def sign_in(session: AsyncSession, request: Request, email: str, password: str) -> User:
     """Check a password, recording the attempt. The caller must commit either way."""
     await lock_email(session, email)
@@ -51,8 +65,7 @@ async def sign_in(session: AsyncSession, request: Request, email: str, password:
 
     user = await session.scalar(select(User).where(User.email == email))
     matches = await verify_password(password, user.password_hash if user else None)
-    expired = user is not None and is_expired(user)
-    if user is None or not matches or not user.is_active or expired:
+    if user is None or not matches or not user.is_active or user.password_expired:
         audit.record(
             session,
             request,
@@ -78,11 +91,6 @@ async def sign_in(session: AsyncSession, request: Request, email: str, password:
     return user
 
 
-def is_expired(user: User) -> bool:
-    expires_at = user.password_expires_at
-    return expires_at is not None and expires_at <= datetime.now(UTC)
-
-
 async def start_session(session: AsyncSession, user: User, lifetime: timedelta) -> StaffSession:
     now = datetime.now(UTC)
     # Nothing else removes sessions that ran out without a sign-out.
@@ -93,6 +101,20 @@ async def start_session(session: AsyncSession, user: User, lifetime: timedelta) 
     session.add(started)
     await session.flush()
     return started
+
+
+async def find_signed_in(session: AsyncSession, session_id: UUID) -> User | None:
+    """Nobody if the session has ended, or if they were disabled."""
+    signed_in: User | None = await session.scalar(
+        select(User)
+        .join(StaffSession, StaffSession.user_id == User.id)
+        .where(StaffSession.id == session_id, User.is_active)
+    )
+    return signed_in
+
+
+async def end_sessions(session: AsyncSession, user_id: UUID) -> None:
+    await session.execute(delete(StaffSession).where(StaffSession.user_id == user_id))
 
 
 async def sign_out(session: AsyncSession, request: Request, user: User, session_id: UUID) -> None:

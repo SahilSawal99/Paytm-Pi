@@ -2,14 +2,14 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import Depends, HTTPException, Request, status
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.database import get_session
 from app.core.security import read_session_token
-from app.models import StaffSession, User
+from app.models import User
 from app.models.enums import Role
+from app.services.auth import find_signed_in
 
 SESSION_COOKIE = "riskshield_session"
 
@@ -39,11 +39,7 @@ SessionId = Annotated[UUID, Depends(get_session_id)]
 
 async def get_signed_in_user(session: SessionDep, session_id: SessionId) -> User:
     """Reads both on every request, so signing out or disabling someone takes effect at once."""
-    user = await session.scalar(
-        select(User)
-        .join(StaffSession, StaffSession.user_id == User.id)
-        .where(StaffSession.id == session_id, User.is_active)
-    )
+    user = await find_signed_in(session, session_id)
     if user is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Please sign in.")
     return user

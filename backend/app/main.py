@@ -15,6 +15,7 @@ from app.api import (
     overview,
     results,
     rules,
+    staff,
     transactions,
 )
 from app.api.dependencies import check_origin
@@ -64,7 +65,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # Everything the dashboard calls. It signs in with a cookie, so writes check the origin.
     dashboard = APIRouter(prefix="/api", dependencies=[Depends(check_origin)])
-    for page in (auth, overview, transactions, cases, accounts, rules, results, audit_log):
+    pages = (auth, overview, transactions, cases, accounts, rules, results, audit_log, staff)
+    for page in pages:
         dashboard.include_router(page.router)
 
     app.include_router(health.router)

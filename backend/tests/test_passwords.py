@@ -72,9 +72,9 @@ async def give_temporary(app: FastAPI, user: User) -> str:
     async with AsyncSession(app.state.engine) as session:
         await lock_email(session, user.email)
         found = await session.get_one(User, user.id)
-        password = await give_temporary_password(session, None, found)
+        given = await give_temporary_password(session, None, found)
         await session.commit()
-    return password
+    return given.password
 
 
 async def test_a_new_password_replaces_the_old_one_everywhere(

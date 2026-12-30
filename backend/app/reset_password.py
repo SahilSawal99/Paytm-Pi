@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings, get_settings
 from app.core.database import create_engine
 from app.models import User
-from app.services.auth import lock_email
+from app.services.auth import SignInBusyError, lock_email
 from app.services.passwords import give_temporary_password
 
 
@@ -34,16 +34,20 @@ async def reset(settings: Settings, email: str) -> str:
             if user is None:
                 raise CannotResetError(f"Nobody on the staff has the email {email}.")
             if not user.is_active:
-                raise CannotResetError(f"{email} is disabled, so a new password wouldn't help.")
-            password = await give_temporary_password(session, None, user)
-            expires_at = user.password_expires_at
+                raise CannotResetError(
+                    f"{email} is disabled. An admin can enable them under Settings."
+                )
+            given = await give_temporary_password(session, None, user)
             await session.commit()
+    except SignInBusyError:
+        raise CannotResetError(
+            f"Someone is signing in as {email} right now. Please try again."
+        ) from None
     finally:
         await engine.dispose()
-    assert expires_at is not None  # noqa: S101  # just set
     return (
-        f"Temporary password for {email}: {password}\n"
-        f"It works until {expires_at.astimezone():%-d %B %Y, %H:%M %Z}. "
+        f"Temporary password for {email}: {given.password}\n"
+        f"It works until {given.expires_at.astimezone():%-d %B %Y, %H:%M %Z}. "
         "After signing in, they have to choose their own.\n"
         "This account has been signed out everywhere."
     )
