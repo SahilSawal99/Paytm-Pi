@@ -1,4 +1,5 @@
-"""The simulator, run against the real app: every attack is caught, nobody else is stopped."""
+"""The simulator, run against the real app: every attack is caught, and only one kind of honest
+customer is stopped."""
 
 import importlib.util
 import random
@@ -13,10 +14,9 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.rules.counters import COUNTING_SINCE_KEY
-from app.seed import DEMO_CUSTOMERS, seed_demo_customers
+from app.seed import DEMO_CUSTOMERS, demo_payments, demo_rent
 from tests.conftest import API_KEY
 
 SCRIPT = Path(__file__).resolve().parents[2] / "simulator" / "run.py"
@@ -32,33 +32,80 @@ def simulator() -> ModuleType:
     return module
 
 
-@pytest.fixture(scope="session")
-async def demo_customers(engine: AsyncEngine) -> None:
-    async with AsyncSession(engine) as session, session.begin():
-        assert await seed_demo_customers(session) is True
-        assert await seed_demo_customers(session) is False
-
-
-@pytest.mark.usefixtures("seeded", "demo_customers")
-async def test_attacks_are_caught_and_ordinary_activity_is_not(
+@pytest.mark.usefixtures("demo_customers")
+async def test_attacks_are_caught_and_only_rent_deposits_are_held_by_mistake(
     simulator: ModuleType, app: FastAPI, client: AsyncClient
 ) -> None:
     await app.state.redis.set(COUNTING_SINCE_KEY, 0)
     rng = random.Random(7)  # noqa: S311
-    stories = simulator.plan(rng, normal=200, attacks=18)
+    stories = simulator.plan(rng, normal=300, attacks=21)
     lines: list[str] = []
     await simulator.simulate(client, API_KEY, stories, rng, show=lines.append)
 
     missed = [story.attack for story in stories if story.attack and not story.caught]
     stopped = [story for story in stories if not story.attack and story.disturbed]
+    deposits = [story for story in stories if story.lookalike == "Rent deposit"]
     assert missed == []
-    assert stopped == []
+    assert len(deposits) == 2
+    assert stopped == deposits
+    assert {outcome for story in deposits for outcome in story.outcomes} == {"hold"}
     assert len(lines) == sum(len(story.events) for story in stories)
     summary = simulator.summary(stories)
-    assert "stopped by mistake: 0 of 200" in summary
+    assert "stopped by mistake: 2 of 300" in summary
     assert re.search(r"Mule ring +3 +3\n", summary)
-    assert re.search(r"Busy shop, .* 0 of 2\n", summary)
-    assert re.search(r"Shared bill, .* 0 of 2$", summary)
+    assert re.search(r"Emptied account +3 +3\n", summary)
+    assert re.search(r"Busy shop, looks like a mule +0 of 2\n", summary)
+    assert re.search(r"Shared bill, looks like a mule +0 of 2\n", summary)
+    assert re.search(r"Rent deposit, looks like an emptied account +2 of 2\n", summary)
+    assert simulator.NO_HISTORY not in summary
+
+
+@pytest.mark.usefixtures("demo_customers")
+async def test_only_the_new_payee_rule_notices_an_emptied_account(
+    simulator: ModuleType, client: AsyncClient
+) -> None:
+    """Many customers, with a small and a large usual payment. An honest one looks just the same."""
+    rng = random.Random(17)  # noqa: S311
+    for number in (1, 2, 5, 50, 99, 100, 199, 200):
+        customer = simulator.known(number)
+        *small, last = simulator.emptied_account(rng, *customer)
+        for event in small:
+            assert (await simulator.send(client, API_KEY, event))["outcome"] == "allow"
+        for event in (last, *simulator.rent_deposit(rng, *customer)):
+            result = await simulator.send(client, API_KEY, event)
+            assert result["outcome"] == "hold"
+            rules = {reason["rule"] for reason in result["reasons"]}
+            # That one alone would only ask for an extra check.
+            assert rules - {"High amount"} == {"Unusual amount to a new payee"}
+        # Their usual rent is a lot of money too, but it goes to the usual landlord.
+        rent = simulator.payment(*customer, simulator.rent(customer[0]), f"landlord_{number:04}")
+        assert (await simulator.send(client, API_KEY, rent))["outcome"] == "allow"
+
+
+@pytest.mark.usefixtures("demo_customers")
+async def test_a_large_payment_to_a_friend_only_gets_an_extra_check(
+    simulator: ModuleType, client: AsyncClient
+) -> None:
+    rng = random.Random(19)  # noqa: S311
+    for number in (3, 10, 160):
+        [event] = simulator.unusually_large(rng, *simulator.known(number))
+        result = await simulator.send(client, API_KEY, event)
+        assert result["outcome"] == "challenge"
+        assert [reason["rule"] for reason in result["reasons"]] == ["High amount"]
+
+
+def test_an_emptied_account_that_was_missed_is_explained(simulator: ModuleType) -> None:
+    events = simulator.emptied_account(random.Random(1), *simulator.known(1))  # noqa: S311
+
+    def summary(*outcomes: str) -> str:
+        story = simulator.Story(events, attack="Emptied account", outcomes=list(outcomes))
+        text: str = simulator.summary([story])
+        return text
+
+    assert "python -m app.seed" in summary("allow", "allow", "allow")
+    assert "python -m app.seed" not in summary("allow", "allow", "hold")
+    # Stopped with Ctrl+C before the theft itself.
+    assert "python -m app.seed" not in summary("allow", "allow")
 
 
 @pytest.mark.usefixtures("seeded")
@@ -74,7 +121,7 @@ async def test_only_the_mule_rule_tells_a_ring_from_its_lookalikes(
         ]
         assert [reason["rule"] for reason in ring[-1]["reasons"]] == ["Money passed on quickly"]
         assert {result["outcome"] for result in ring[:-1]} == {"allow"}
-        for events in (simulator.busy_shop(rng), simulator.shared_bill(rng)):
+        for events in (simulator.busy_shop(rng, "", ""), simulator.shared_bill(rng, "", "")):
             for event in events:
                 assert (await simulator.send(client, API_KEY, event))["outcome"] == "allow"
 
@@ -131,8 +178,8 @@ def test_what_the_stop_saved_is_added_up(simulator: ModuleType) -> None:
     assert simulator.describe(events[1], {}).split()[:2] == ["victim_1", "The"]
 
 
-def test_there_is_one_stolen_phone_for_every_12_attacks(simulator: ModuleType) -> None:
-    for attacks, thefts in ((0, 0), (1, 1), (12, 1), (13, 2), (100, 9)):
+def test_there_is_one_stolen_phone_for_every_14_attacks(simulator: ModuleType) -> None:
+    for attacks, thefts in ((0, 0), (1, 1), (14, 1), (15, 2), (100, 8)):
         stories = simulator.plan(random.Random(1), normal=10, attacks=attacks)  # noqa: S311
         kinds = [story.attack for story in stories if story.attack]
         assert kinds.count(simulator.STOLEN_PHONE) == thefts
@@ -142,6 +189,33 @@ def test_there_is_one_stolen_phone_for_every_12_attacks(simulator: ModuleType) -
 def test_simulator_and_seed_agree_on_the_customers(simulator: ModuleType) -> None:
     assert simulator.KNOWN_CUSTOMERS == DEMO_CUSTOMERS
     assert simulator.known(7) == ("cust_0007", "dev_0007")
+    for number in range(1, DEMO_CUSTOMERS + 1):
+        customer, _ = simulator.known(number)
+        payees = {f"{payee}_{number:04}" for payee in ("grocer", "friend", "landlord")}
+        past = list(demo_payments(number, first_seen_days_ago=29 + number))
+        assert {payee for payee, _, _ in past} == payees
+        # The rent is always the largest, so what counts as unusual is known.
+        assert max(rupees for _, rupees, _ in past) == simulator.rent(customer) == demo_rent(number)
+        assert sum(rupees == demo_rent(number) for _, rupees, _ in past) == 2
+
+
+def test_ordinary_payments_stay_below_the_rent(simulator: ModuleType) -> None:
+    """Otherwise the largest payment grows with every run, and less and less is unusual."""
+    rng = random.Random(29)  # noqa: S311
+    regular = 0
+    for index in range(5_000):
+        customer, device = simulator.known(index % DEMO_CUSTOMERS + 1)
+        number = customer.removeprefix("cust_")
+        for event in simulator.ordinary_event(rng, customer, device).events:
+            if event.type != "payment":
+                continue
+            rupees, payee = event.fields["amount_paise"] / 100, event.fields["payee_id"]
+            regular += payee in (f"grocer_{number}", f"friend_{number}")
+            if payee == f"landlord_{number}":
+                assert rupees == simulator.rent(customer)
+            else:
+                assert rupees < simulator.rent(customer)
+    assert regular > 2_500
 
 
 def test_the_same_seed_gives_the_same_mix(simulator: ModuleType) -> None:
@@ -177,7 +251,7 @@ FIGURES = {
 }
 
 
-@pytest.mark.usefixtures("seeded", "demo_customers")
+@pytest.mark.usefixtures("demo_customers")
 async def test_the_results_page_shows_what_the_simulator_expects(
     simulator: ModuleType, app: FastAPI, client: AsyncClient, analyst: AsyncClient
 ) -> None:
@@ -190,7 +264,7 @@ async def test_the_results_page_shows_what_the_simulator_expects(
 
     await app.state.redis.set(COUNTING_SINCE_KEY, 0)
     rng = random.Random(23)  # noqa: S311
-    stories = simulator.plan(rng, normal=100, attacks=12)
+    stories = simulator.plan(rng, normal=101, attacks=14)
     # Honest customers who are certain to be stopped by mistake.
     busy, big = (f"cust_{uuid4()}" for _ in range(2))
     stories += [

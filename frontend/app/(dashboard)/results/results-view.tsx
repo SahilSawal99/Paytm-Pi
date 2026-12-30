@@ -132,8 +132,9 @@ function Figures({ results }: { results: Results }) {
         label="Decision time"
         value={formatMilliseconds(results.almost_all_decided_in_ms)}
       >
-        99% took this long or less, and half took{" "}
-        {formatMilliseconds(results.half_decided_in_ms)} or less
+        {results.half_decided_in_ms === null
+          ? "Only made-up history, which no rule has checked"
+          : `99% took this long or less, and half took ${formatMilliseconds(results.half_decided_in_ms)} or less`}
       </Stat>
     </div>
   );

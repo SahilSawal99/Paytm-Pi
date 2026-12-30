@@ -81,7 +81,8 @@ export type TransactionDetail = TransactionSummary & {
   ip: string | null;
   occurred_at: string;
   idempotency_key: string;
-  latency_ms: number;
+  /** Null for made-up history, which RiskShield never decided on. */
+  latency_ms: number | null;
   reasons: {
     /** Null when the customer had stopped their payments, which isn't a rule. */
     rule_id: string | null;

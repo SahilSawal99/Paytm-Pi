@@ -54,6 +54,24 @@ test("staff compare a held payment with what is usual, then approve it", async (
   );
 });
 
+test("a made-up past payment doesn't look like a decision", async ({
+  page,
+}) => {
+  await signInAs(page, "analyst");
+  await page.goto(`/transactions?customer=${REGULAR}`);
+  await page
+    .getByRole("row")
+    .filter({ hasText: "₹4,000" })
+    .getByRole("link")
+    .click();
+  await expect(
+    page.getByText("This payment is made-up history. No rule has checked it."),
+  ).toBeVisible();
+  await expect(usual(page, "Payments in 90 days")).toBeVisible();
+  await expect(page.getByText("Decided in")).toHaveCount(0);
+  await expect(page.getByText("What the rules saw")).toHaveCount(0);
+});
+
 test("a new customer has nothing to compare with", async ({
   page,
   request,

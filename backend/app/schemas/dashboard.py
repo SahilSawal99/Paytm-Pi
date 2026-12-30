@@ -97,7 +97,8 @@ class TransactionDetail(TransactionSummary):
     ip: str | None
     occurred_at: datetime
     idempotency_key: str
-    latency_ms: float
+    # Empty for made-up history, which RiskShield never decided on.
+    latency_ms: float | None
     reasons: list[DetailedReason]
     facts: list[Fact]
     # Only for payments.

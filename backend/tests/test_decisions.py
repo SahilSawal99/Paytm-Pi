@@ -322,4 +322,4 @@ async def test_decision_keeps_the_facts_and_rule_version_it_used(sender: Sender)
     }
     assert decision.reasons[0]["rule_version"] == 1
     assert str(event.ip) == "203.0.113.7"
-    assert decision.latency_ms > 0
+    assert decision.latency_ms and decision.latency_ms > 0

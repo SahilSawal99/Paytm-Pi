@@ -16,6 +16,7 @@ class Decision(Base):
     __tablename__ = "decisions"
     __table_args__ = (
         CheckConstraint(one_of("outcome", Outcome), name="outcome"),
+        CheckConstraint("latency_ms IS NOT NULL OR facts = '{}'", name="decided"),
         Index(None, "created_at"),
         Index(None, "outcome", "created_at"),
     )
@@ -25,7 +26,8 @@ class Decision(Base):
     outcome: Mapped[str] = mapped_column(String(20))
     reasons: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
     facts: Mapped[dict[str, Any]] = mapped_column(JSONB)
-    latency_ms: Mapped[float]
+    # Empty for made-up history, which RiskShield never decided on. Such a decision has no facts.
+    latency_ms: Mapped[float | None]
     created_at: Mapped[CreatedAt]
 
 

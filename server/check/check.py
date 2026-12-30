@@ -239,7 +239,7 @@ async def check_sign_in(client: httpx.AsyncClient, server: Server, report: Repor
 async def check_decisions(client: httpx.AsyncClient, server: Server, report: Report) -> None:
     simulator = load_simulator()
     rng = random.Random(5)  # noqa: S311
-    stories = simulator.plan(rng, normal=300, attacks=12)
+    stories = simulator.plan(rng, normal=300, attacks=14)
     key = server.settings["SEED_API_KEY"]
     started = time.monotonic()
     await simulator.simulate(client, key, stories, rng, show=lambda _: None)
@@ -247,13 +247,15 @@ async def check_decisions(client: httpx.AsyncClient, server: Server, report: Rep
     attacks = [story for story in stories if story.attack]
     ordinary = [story for story in stories if not story.attack]
     caught = sum(story.caught for story in attacks)
-    stopped = sum(story.disturbed for story in ordinary)
+    stopped = [story.lookalike for story in ordinary if story.disturbed]
+    deposits = [story.lookalike for story in ordinary if story.lookalike == "Rent deposit"]
     report("the simulator's attacks are all caught", caught == len(attacks), caught)
-    report("ordinary activity isn't stopped", stopped == 0, stopped)
+    report("no ordinary activity is stopped except rent deposits", stopped == deposits, stopped)
 
     await simulator.report(client, key, stories)
     expected = simulator.expected(stories)
-    results = (await client.get("/api/results")).json()
+    # Longer ago there are the made-up customers' past payments.
+    results = (await client.get("/api/results?range=24h")).json()
     right = {
         "fraud_stopped": "Stopped",
         "fraud_allowed": "Allowed",

@@ -4,8 +4,8 @@
 # ///
 """Send made-up events to RiskShield: ordinary customers, with fraud attacks mixed in.
 
-    uv run simulator/run.py                   about 40 seconds of traffic
-    uv run simulator/run.py --normal 1000 --attacks 20 --rate 25
+    uv run simulator/run.py                   about 50 seconds of traffic
+    uv run simulator/run.py --normal 1000 --attacks 21 --rate 25
     uv run simulator/run.py --no-reports      leave it to you to say what was fraud
 
 Everything goes through the real POST /v1/decisions, so what you see is what the rules do. A
@@ -28,7 +28,8 @@ from uuid import uuid4
 
 import httpx
 
-# Customers that `python -m app.seed` creates, each with a device they have used for weeks.
+# Customers that `python -m app.seed` creates, each with a device they have used for weeks, and
+# past payments to their grocer, a friend and their landlord.
 KNOWN_CUSTOMERS = 200
 
 ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
@@ -86,17 +87,31 @@ def known(number: int) -> tuple[str, str]:
     return f"cust_{number:04}", f"dev_{number:04}"
 
 
+def number_of(customer: str) -> int:
+    return int(customer.removeprefix("cust_"))
+
+
+def rent(customer: str) -> int:
+    """In rupees. Always their largest payment. Every fifth customer lives somewhere expensive."""
+    number = number_of(customer)
+    return 25_000 if number % 5 == 0 else 5_000 + number * 20
+
+
 # --- Ordinary behaviour ---
 
 
 def ordinary_event(rng: random.Random, customer: str, device: str) -> Story:
-    kind = rng.choices(["payment", "large", "login", "typo", "promo"], [70, 4, 18, 3, 5])[0]
+    kind = rng.choices(["payment", "rent", "login", "typo", "promo"], [68, 6, 18, 3, 5])[0]
     if kind == "payment":
-        # Mostly small amounts, with a few up to ₹15,000.
-        return Story([payment(customer, device, min(rng.lognormvariate(5.8, 1.1), 15_000) + 1)])
-    if kind == "large":
-        # Fine from a device the customer has used for weeks.
-        return Story([payment(customer, device, rng.randint(20_000, 45_000))])
+        # Mostly small amounts, to someone they often pay. Now and then it's somebody new.
+        who = rng.choices(["grocer", "friend", "somebody new"], [50, 35, 15])[0]
+        payee = "" if who == "somebody new" else f"{who}_{number_of(customer):04}"
+        amount = min(rng.lognormvariate(5.8, 1.1), 4_000) + 1
+        return Story([payment(customer, device, amount, payee)])
+    if kind == "rent":
+        # A lot of money, but as much as always, to the same landlord, from their own device.
+        landlord = f"landlord_{number_of(customer):04}"
+        return Story([payment(customer, device, rent(customer), landlord)])
     if kind == "typo":
         return Story([login(customer, device, False), login(customer, device, True)])
     if kind == "promo":
@@ -127,23 +142,37 @@ def rupees_in(events: list[Event]) -> float:
     return sum(event.fields["amount_paise"] for event in events) / 100
 
 
-def busy_shop(rng: random.Random) -> list[Event]:
+def busy_shop(rng: random.Random, customer: str, device: str) -> list[Event]:
     """Many people and plenty of money, like a mule, but a shop keeps most of what it takes."""
     shop, device = f"shop_{random_id()}", f"dev_{random_id()}"
     sales = payments_in(rng, shop, rng.randint(15, 20), 1_700, 2_500)
     return [*sales, payment(shop, device, rupees_in(sales) * rng.uniform(0.2, 0.38))]
 
 
-def shared_bill(rng: random.Random) -> list[Event]:
+def shared_bill(rng: random.Random, customer: str, device: str) -> list[Event]:
     """Friends pay one person, who passes all of it on, like a mule, but it isn't much money."""
     friend, device = f"friend_{random_id()}", f"dev_{random_id()}"
     shares = payments_in(rng, friend, rng.randint(5, 8), 500, 2_000)
     return [*shares, payment(friend, device, rupees_in(shares))]
 
 
-LOOKALIKES: dict[str, Callable[[random.Random], list[Event]]] = {
+def rent_deposit(rng: random.Random, customer: str, device: str) -> list[Event]:
+    """Much more than usual, to someone new, just like an emptied account. No rule can tell."""
+    landlord = f"landlord_{random_id()}"
+    return [payment(customer, device, rent(customer) * rng.randint(2, 3), landlord)]
+
+
+Behaviour = Callable[[random.Random, str, str], list[Event]]
+
+LOOKALIKES: dict[str, Behaviour] = {
     "Busy shop": busy_shop,
     "Shared bill": shared_bill,
+    "Rent deposit": rent_deposit,
+}
+LOOKS_LIKE = {
+    "Busy shop": "a mule",
+    "Shared bill": "a mule",
+    "Rent deposit": "an emptied account",
 }
 # One of these for every 50 ordinary activities.
 LOOKALIKE_EVERY = 50
@@ -180,7 +209,9 @@ def rapid_payments(rng: random.Random, customer: str, device: str) -> list[Event
 
 
 def unusually_large(rng: random.Random, customer: str, device: str) -> list[Event]:
-    return [payment(customer, device, rng.randint(50_000, 150_000))]
+    """To somebody they have paid before, so it isn't held but only given an extra check."""
+    friend = f"friend_{number_of(customer):04}"
+    return [payment(customer, device, rng.randint(50_000, 150_000), friend)]
 
 
 def mule_ring(rng: random.Random, customer: str, device: str) -> list[Event]:
@@ -194,20 +225,32 @@ def mule_ring(rng: random.Random, customer: str, device: str) -> list[Event]:
     ]
 
 
-ATTACKS: dict[str, Callable[[random.Random, str, str], list[Event]]] = {
+def emptied_account(rng: random.Random, customer: str, device: str) -> list[Event]:
+    """A thief has the customer's own phone, and first tries whether a small payment works."""
+    thief = f"thief_{random_id()}"
+    return [
+        login(customer, device, True),
+        payment(customer, device, rng.randint(100, 999), thief),
+        payment(customer, device, round(rent(customer) * rng.uniform(2, 4)), thief),
+    ]
+
+
+ATTACKS: dict[str, Behaviour] = {
     "Stolen account": stolen_account,
     "Password guessing": password_guessing,
     "Promo farm": promo_farm,
     "Rapid payments": rapid_payments,
     "Unusually large payment": unusually_large,
     "Mule ring": mule_ring,
+    "Emptied account": emptied_account,
 }
 
 
-# Not one of the attacks above, because no rule notices it. Only the customer can.
+# Not one of the attacks above, because no rule notices it. Only the customer can. That's because
+# they are new, so there are no earlier payments to compare with.
 STOLEN_PHONE = "Stolen phone"
-# One of these for every 12 attacks.
-STOLEN_PHONE_EVERY = 12
+# One of these for every 14 attacks.
+STOLEN_PHONE_EVERY = 14
 
 
 def stolen_phone(rng: random.Random) -> list[Event]:
@@ -243,12 +286,12 @@ def plan(rng: random.Random, normal: int, attacks: int) -> list[Story]:
         stories.append(Story(stolen_phone(rng), attack=STOLEN_PHONE))
     lookalikes = list(LOOKALIKES)
     for index in range(normal):
-        if index % LOOKALIKE_EVERY == 0:
-            name = lookalikes[index // LOOKALIKE_EVERY % len(lookalikes)]
-            stories.append(Story(LOOKALIKES[name](rng), lookalike=name))
-            continue
         # Take turns, so nobody makes many payments in a few minutes by chance.
         customer = known(others[index % len(others)])
+        if index % LOOKALIKE_EVERY == 0:
+            name = lookalikes[index // LOOKALIKE_EVERY % len(lookalikes)]
+            stories.append(Story(LOOKALIKES[name](rng, *customer), lookalike=name))
+            continue
         is_new = rng.random() < 0.03
         stories.append(new_customer(rng) if is_new else ordinary_event(rng, *customer))
     return stories
@@ -357,7 +400,7 @@ def summary(stories: list[Story]) -> str:
         passed = [paid for paid in thefts if paid.outcome not in STOPPED]
         lines += [
             "",
-            "Payments from a stolen phone, which no rule notices:",
+            "Payments from a new customer's stolen phone, which no rule notices:",
             f"  Got through before the customer stopped them  {total_text(passed)}",
             f"  Blocked after that                            {total_text(blocked)}",
         ]
@@ -366,8 +409,21 @@ def summary(stories: list[Story]) -> str:
     for name in LOOKALIKES:
         alike = [story for story in ordinary if story.lookalike == name]
         stopped = sum(story.disturbed for story in alike)
-        lines.append(f"  {name + ', looks like a mule':<36}{stopped} of {len(alike)}")
+        lines.append(f"  {f'{name}, looks like {LOOKS_LIKE[name]}':<46}{stopped} of {len(alike)}")
+    if any(story.lookalike == "Rent deposit" and story.disturbed for story in ordinary):
+        lines += [
+            "Rent deposits are held until staff approve them. How many there are is made up, so",
+            "this doesn't say how often it would happen to real customers.",
+        ]
+    emptied = [story for story in sent if story.attack == "Emptied account"]
+    if any(len(story.outcomes) == len(story.events) and not story.caught for story in emptied):
+        lines += ["", NO_HISTORY]
     return "\n".join(lines)
+
+
+NO_HISTORY = """An emptied account got through. That happens if a customer has no past payments to
+compare with, or once paid a lot more. To add past payments:
+cd backend && uv run python -m app.seed"""
 
 
 # --- Saying what was fraud, and what the Results page should make of it ---
@@ -454,8 +510,8 @@ def expected_text(stories: list[Story]) -> str:
         f"Fraud stopped in this run: {by_count:.1%} of payments, {by_amount:.1%} of the money.",
         "That's lower than the attacks caught above. Rapid payments and mule rings get several",
         "payments through before a rule stops them, and an extra check doesn't count as stopped.",
-        "Promo farms make no payments, so they aren't in Results. No rule notices a stolen phone,",
-        "and what the customer stopped is kept apart, because the rules didn't stop it.",
+        "Promo farms make no payments, so they aren't in Results. No rule notices a new customer's",
+        "stolen phone, and what the customer stopped is kept apart, because no rule stopped it.",
     ]
     return "\n".join(text)
 
@@ -508,7 +564,7 @@ def main() -> None:
         "--normal", type=whole_number(0, 100_000), default=200, help="ordinary activities"
     )
     parser.add_argument(
-        "--attacks", type=whole_number(0, KNOWN_CUSTOMERS // 2), default=12, help="fraud attacks"
+        "--attacks", type=whole_number(0, KNOWN_CUSTOMERS // 2), default=14, help="fraud attacks"
     )
     parser.add_argument(
         "--rate", type=whole_number(1, 1000), default=10, help="events per second, at most"

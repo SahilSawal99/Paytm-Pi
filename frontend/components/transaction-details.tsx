@@ -32,7 +32,9 @@ export function TransactionDetails({
         <CardContent>
           {transaction.reasons.length === 0 ? (
             <p className="text-muted-foreground">
-              No rule matched, so it was allowed.
+              {transaction.latency_ms === null
+                ? "This payment is made-up history. No rule has checked it."
+                : "No rule matched, so it was allowed."}
             </p>
           ) : (
             <ul className="space-y-3">
@@ -89,7 +91,10 @@ export function TransactionDetails({
               "IP address": transaction.ip,
               Happened: <DateTime value={transaction.occurred_at} />,
               Received: <DateTime value={transaction.received_at} />,
-              "Decided in": `${transaction.latency_ms} ms`,
+              "Decided in":
+                transaction.latency_ms === null
+                  ? null
+                  : `${transaction.latency_ms} ms`,
               "Decision ID": transaction.decision_id,
               "Idempotency key": transaction.idempotency_key,
             }}
@@ -97,23 +102,25 @@ export function TransactionDetails({
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>
-            <h2>What the rules saw</h2>
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <Details
-            items={Object.fromEntries(
-              transaction.facts.map((fact) => [
-                fact.label,
-                formatValue(fact.value, fact.unit),
-              ]),
-            )}
-          />
-        </CardContent>
-      </Card>
+      {transaction.facts.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle>
+              <h2>What the rules saw</h2>
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <Details
+              items={Object.fromEntries(
+                transaction.facts.map((fact) => [
+                  fact.label,
+                  formatValue(fact.value, fact.unit),
+                ]),
+              )}
+            />
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }

@@ -17,7 +17,7 @@ from app.core.migrations import alembic_config
 from app.core.security import create_session_token
 from app.main import create_app
 from app.models import User
-from app.seed import seed_api_key, seed_rules
+from app.seed import seed_api_key, seed_demo_customers, seed_demo_history, seed_rules
 from app.services.auth import start_session
 from tests.databases import recreate_database
 
@@ -81,6 +81,16 @@ async def seeded(engine: AsyncEngine) -> None:
     async with AsyncSession(engine) as session, session.begin():
         assert await seed_api_key(session, SecretStr(API_KEY))
         assert all((await seed_rules(session)).values())
+
+
+@pytest.fixture(scope="session")
+async def demo_customers(engine: AsyncEngine, seeded: None) -> None:
+    """200 customers with a device and a payment history. Not undone, like the starter rules."""
+    async with AsyncSession(engine) as session, session.begin():
+        assert await seed_demo_customers(session) is True
+        assert await seed_demo_history(session) is True
+        assert await seed_demo_customers(session) is False
+        assert await seed_demo_history(session) is False
 
 
 @pytest.fixture

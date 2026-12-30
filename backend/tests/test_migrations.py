@@ -103,6 +103,18 @@ def test_earlier_payments_get_transfers_and_verdicts(settings: Settings) -> None
     ]
 
 
+def test_payments_without_a_decision_time_survive_going_back(settings: Settings) -> None:
+    own = settings.model_copy(update={"postgres_db": "riskshield_test_backfill"})
+    recreate_database(own)
+    config = alembic_config(own)
+    command.upgrade(config, "head")
+    run(own, PAYMENTS_BEFORE_TRANSFERS)
+    run(own, "UPDATE decisions SET latency_ms = NULL WHERE outcome = 'allow'")
+    command.downgrade(config, "3fa8c07b51de")
+    times = run(own, "SELECT outcome, latency_ms FROM decisions WHERE outcome <> 'hold'")
+    assert {tuple(row) for row in times} == {("allow", 0), ("challenge", 1), ("block", 1)}
+
+
 def test_mule_rules_survive_going_back(settings: Settings) -> None:
     own = settings.model_copy(update={"postgres_db": "riskshield_test_backfill"})
     recreate_database(own)

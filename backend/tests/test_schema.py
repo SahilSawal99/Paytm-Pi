@@ -125,6 +125,16 @@ async def make_decision(session: AsyncSession) -> Decision:
     return decision
 
 
+async def test_only_made_up_history_has_no_decision_time(session: AsyncSession) -> None:
+    """A decision that rules were checked for always has one."""
+    decision = await make_decision(session)
+    decision.latency_ms = None
+    await session.flush()
+    decision.facts = {"amount_paise": 2_500_000}
+    with pytest.raises(IntegrityError, match="ck_decisions_decided"):
+        await session.flush()
+
+
 @pytest.mark.parametrize(
     ("changes", "constraint"),
     [

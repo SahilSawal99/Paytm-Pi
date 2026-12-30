@@ -67,6 +67,8 @@ The first start takes a few minutes. Then open `https://` and your domain. The c
 take up to a minute more. The sign-in details are the `SEED_` lines in `.env`. Save a copy of
 that file in a password manager, because backups don't include it.
 
+The `seed` step also adds 200 made-up customers with past payments, for the simulator.
+
 To send made-up traffic from your computer:
 
 ```bash

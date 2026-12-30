@@ -31,9 +31,10 @@ cd ../frontend
 npm ci
 ```
 
-The seed step adds one admin, one analyst, an API key, eight rules and 200 made-up customers.
-It is safe to run again. After getting a newer version of the code, run it again to update
-the packages and the database, and to add any new starter rules.
+The seed step adds one admin, one analyst, an API key, eight rules and 200 made-up customers, each
+with 15 payments from the past two months. All of these commands are safe to run again. Do that
+after getting a newer version of the code, to update the packages and the database, and to add any
+new starter rules.
 
 ## Start
 
@@ -59,7 +60,7 @@ Now open <http://localhost:3000>. After a restart of your computer, run
 ## Try it
 
 1. Sign in as the analyst and open **Transactions**.
-2. In a third terminal, from the repository root, send about 40 seconds of traffic:
+2. In a third terminal, from the repository root, send about 50 seconds of traffic:
 
    ```bash
    uv run simulator/run.py
@@ -67,14 +68,18 @@ Now open <http://localhost:3000>. After a restart of your computer, run
 
    Decisions appear on the page as they are made. At the end, the simulator reports how
    many attacks were caught and how much ordinary activity was stopped by mistake. The
-   attacks include mule rings. The ordinary activity includes busy shops and shared dinner
-   bills, which look a little like mules and should not be stopped. There is also a thief with a
-   stolen phone, whose payments no rule notices, until the customer stops them all.
-3. Open **Results**. At the end of its run, the simulator reports which payments were fraud, as
-   victims do in real life, and prints what that adds to this page. If the page was empty
-   before, its figures are the same.
+   attacks include mule rings and emptied accounts. The ordinary activity includes busy shops and
+   shared dinner bills, which look a little like mules and should not be stopped. It also includes
+   rent deposits, which look just like an emptied account, so they are held by mistake. There is
+   also a thief with a new customer's stolen phone, whose payments no rule notices, until the
+   customer stops them all.
+3. Open **Results** and choose **Last 24 hours**. At the end of its run, the simulator reports which
+   payments were fraud, as victims do in real life, and prints what that adds to this page. If you
+   sent nothing else that day, the figures are the same. Longer periods include the made-up past
+   payments, all of them genuine.
 4. Choose **Allowed** under "What happened to fraud" to see the fraud that got through.
-5. Open **Cases**, choose a held payment, add a note, then approve or reject it.
+5. Open **Cases**, choose a held payment, compare it with what is usual for the customer, add a
+   note, then approve or reject it.
 6. Open **Accounts** and choose "Payments stopped" to find the customer with the stolen phone.
    Open the account to see their stop, and allow payments again.
 7. Sign in as the admin to edit **Rules** and read the **Audit log**.
@@ -82,9 +87,13 @@ Now open <http://localhost:3000>. After a restart of your computer, run
 To judge the payments yourself, add `--no-reports`. Results then counts fraud that got through as
 genuine until you mark it.
 
-For more traffic: `uv run simulator/run.py --normal 1000 --attacks 20 --rate 25`. If you run
+For more traffic: `uv run simulator/run.py --normal 1000 --attacks 21 --rate 25`. If you run
 it again within half an hour, some ordinary customers may be stopped, because they were
 attacked in the earlier run or their payments from both runs add up to too many.
+
+The made-up customers' past payments slowly become too old. After about two months, run the seed
+step again to add new ones. Otherwise the simulator's emptied accounts are no longer noticed. No
+rule has checked the past payments, so tests of a rule leave them out.
 
 | Page | What it's for |
 | --- | --- |
@@ -229,7 +238,8 @@ payment in the past 90 days.
 - A thief can still send new payees almost ₹10,000 a day, or almost twice the customer's largest
   payment if that is more. A thief who waits 24 hours after a first small payment isn't noticed.
 - Honest customers make large first payments too, such as a rent deposit. Those are held until
-  staff approve them.
+  staff approve them. The simulator has a few, but how many is made up, so it can't tell you how
+  often this would happen to real customers.
 - Payments marked as fraud don't count as usual. So once a theft is reported, it doesn't make the
   next one look normal. If they are marked as genuine later, they count again.
 - Only the latest 1,000 payments are compared, to keep decisions fast for businesses.
