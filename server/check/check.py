@@ -252,6 +252,9 @@ async def check_decisions(client: httpx.AsyncClient, server: Server, report: Rep
     deposits = [story.lookalike for story in ordinary if story.lookalike == "Rent deposit"]
     works = len(passed) == 1 and missed == passed
     report("only the thief who passes the extra check gets through", works, (missed, passed))
+    failed = [story.outcomes for story in attacks if story.checks and not any(story.checks)]
+    works = failed == [["challenge", "challenge", "challenge", "hold"]]
+    report("the thief who fails is checked again, and then held", works, failed)
     report("no ordinary activity is stopped except rent deposits", stopped == deposits, stopped)
 
     await simulator.report(client, key, stories)

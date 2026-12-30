@@ -14,13 +14,61 @@ import {
  * Customers who have paid their garage before, so a large payment to it is challenged and not
  * held. Added by the server that runs these tests. Each is used by one test.
  */
-const [WATCHED, SORTED] = ["e2e_shopper_1", "e2e_shopper_2"];
+const [WATCHED, SORTED, ROBBED] = [
+  "e2e_shopper_1",
+  "e2e_shopper_2",
+  "e2e_shopper_3",
+];
 const GARAGE = "e2e_garage";
 
 const card = (page: Page) =>
   page
     .locator("[data-slot=card]")
     .filter({ has: page.getByRole("heading", { name: "Extra check" }) });
+
+const checksLink = (page: Page) =>
+  page.getByRole("link", { name: "See this customer's extra checks" });
+
+test("staff see the failed checks behind a held payment", async ({
+  page,
+  request,
+}) => {
+  for (const rupees of [70_000, 40_000, 9_000]) {
+    const payment = await sendPayment(request, ROBBED, rupees, GARAGE);
+    expect(payment.outcome).toBe("challenge");
+    await endCheck(request, payment.decision_id, "failed");
+  }
+  const held = await sendPayment(request, ROBBED, 451, GARAGE);
+  expect(held.outcome).toBe("hold");
+
+  await signInAs(page, "analyst");
+  await page.goto("/cases");
+  await rowFor(page, ROBBED).getByRole("link").first().click();
+  await expect(
+    page.getByRole("heading", { name: "Payment of ₹451" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("3 extra checks not passed in 24 hours").first(),
+  ).toBeVisible();
+  await checksLink(page).click();
+  await expect(page).toHaveURL(
+    `/transactions?customer=${ROBBED}&outcome=challenge`,
+  );
+  await expect(page.getByText("1–3 of 3")).toBeVisible();
+  for (const amount of ["₹70,000", "₹40,000", "₹9,000"])
+    await expect(rowFor(page, amount)).toContainText("ChallengeFailed");
+
+  // Approving lets the customer's next payments through again, so it says what to check first.
+  await page.goBack();
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(page.getByRole("alertdialog")).toContainText(
+    "First make sure it's really the customer, because the extra checks they didn't pass will no longer count. This records",
+  );
+  await page.getByRole("button", { name: "Approve payment" }).click();
+  await expect(page.getByText(/Approved by e2e-analyst/)).toBeVisible();
+  const next = await sendPayment(request, ROBBED, 452, GARAGE);
+  expect(next.outcome).toBe("allow");
+});
 
 test("a payment's page shows how its extra check ended", async ({
   page,
@@ -53,6 +101,7 @@ test("a payment's page shows how its extra check ended", async ({
   const allowed = await sendPayment(request, newCustomer(), 100);
   await page.goto(`/transactions/${allowed.decision_id}`);
   await expect(page.getByText("No rule matched")).toBeVisible();
+  await expect(checksLink(page)).toHaveCount(0);
   await expect(card(page)).toHaveCount(0);
 });
 

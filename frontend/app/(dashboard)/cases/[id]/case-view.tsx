@@ -10,6 +10,7 @@ import { DateTime } from "@/components/date-time";
 import { PageHeader } from "@/components/page-header";
 import { QueryView } from "@/components/query-view";
 import {
+  hadFailedChecks,
   TransactionDetails,
   transactionTitle,
 } from "@/components/transaction-details";
@@ -91,7 +92,11 @@ export function CaseView({ id }: { id: string }) {
                 </Button>
               }
               title="Approve this payment?"
-              description="This records the payment as genuine and closes the case, and the payee no longer counts as new to this customer. You can't undo it. The result stays in RiskShield and isn't sent to the payment system."
+              description={`${
+                hadFailedChecks(item.transaction)
+                  ? "First make sure it's really the customer, because the extra checks they didn't pass will no longer count. "
+                  : ""
+              }This records the payment as genuine and closes the case, and the payee no longer counts as new to this customer. You can't undo it. The result stays in RiskShield and isn't sent to the payment system.`}
               confirmLabel="Approve payment"
               onConfirm={() => resolve("approve")}
             />

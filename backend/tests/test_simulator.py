@@ -1,6 +1,5 @@
 """The simulator, run against the real app. Every attack is caught, except by a thief who passes an
-extra check. Of the honest customers, only those with a rent deposit are stopped, and those who
-don't answer their check."""
+extra check. Of the honest customers, only those with a rent deposit are stopped."""
 
 import importlib.util
 import random
@@ -15,7 +14,10 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
+from sqlalchemy import func, update
+from sqlalchemy.ext.asyncio import AsyncEngine
 
+from app.models import Customer
 from app.rules.counters import COUNTING_SINCE_KEY
 from app.seed import DEMO_CUSTOMERS, demo_payments, demo_rent
 from tests.conftest import API_KEY
@@ -33,7 +35,14 @@ def simulator() -> ModuleType:
     return module
 
 
-@pytest.mark.usefixtures("demo_customers")
+@pytest.fixture
+async def clean_slate(engine: AsyncEngine, demo_customers: None) -> None:
+    """Forget the extra checks that the made-up customers didn't pass in other tests."""
+    async with engine.begin() as connection:
+        await connection.execute(update(Customer).values(checks_cleared_at=func.clock_timestamp()))
+
+
+@pytest.mark.usefixtures("clean_slate")
 async def test_what_a_run_catches_and_what_it_stops_by_mistake(
     simulator: ModuleType, app: FastAPI, client: AsyncClient
 ) -> None:
@@ -47,13 +56,18 @@ async def test_what_a_run_catches_and_what_it_stops_by_mistake(
     stopped = [story for story in stories if not story.attack and story.disturbed]
     deposits = [story for story in stories if story.lookalike == "Rent deposit"]
     # The second of these three thieves passes the extra check.
-    assert [(story.attack, story.check) for story in missed] == [
-        ("Unusually large payment", "passed")
+    assert [(story.attack, story.ends) for story in missed] == [
+        ("Unusually large payment", ("passed",))
     ]
+    # The other two try smaller amounts, until they are held.
+    failed = [story.outcomes for story in stories if story.checks and not any(story.checks)]
+    assert failed == [["challenge", "challenge", "challenge", "hold"]] * 2
     assert len(deposits) == 1
     assert stopped == deposits
     assert {outcome for story in deposits for outcome in story.outcomes} == {"hold"}
-    assert len(lines) == sum(len(story.events) for story in stories)
+    assert len(lines) == sum(len(story.outcomes) for story in stories)
+    unfinished = [story for story in stories if len(story.outcomes) < len(story.events)]
+    assert [story.outcomes for story in unfinished] == [["challenge"]] * 2  # they passed
     summary = simulator.summary(stories)
     assert "stopped by mistake: 1 of 300" in summary
     assert re.search(r"Unusually large payment +3 +2\n", summary)
@@ -64,18 +78,14 @@ async def test_what_a_run_catches_and_what_it_stops_by_mistake(
     assert re.search(r"Rent deposit, looks like an emptied account +1 of 1\n", summary)
     assert re.search(r"Large purchase, looks like a large theft +0 of 1\n", summary)
     assert re.search(
-        r"Extra checks +Asked +Passed\nThieves +3 +1\nHonest customers +1 +1\n", summary
+        r"Extra checks +Asked +Passed\nThieves +7 +1\nHonest customers +1 +1\n", summary
     )
-    assert sorted(line.split("check: ")[1] for line in lines if "check: " in line) == [
-        "failed",
-        "failed",
-        "passed",
-        "passed",
-    ]
+    ends = [line.split("check: ")[1] for line in lines if "check: " in line]
+    assert sorted(ends) == ["failed"] * 6 + ["passed"] * 2
     assert simulator.NO_HISTORY not in summary
 
 
-@pytest.mark.usefixtures("demo_customers")
+@pytest.mark.usefixtures("clean_slate")
 async def test_only_the_new_payee_rule_notices_an_emptied_account(
     simulator: ModuleType, client: AsyncClient
 ) -> None:
@@ -97,7 +107,7 @@ async def test_only_the_new_payee_rule_notices_an_emptied_account(
         assert (await simulator.send(client, API_KEY, rent))["outcome"] == "allow"
 
 
-@pytest.mark.usefixtures("demo_customers")
+@pytest.mark.usefixtures("clean_slate")
 async def test_a_large_payment_to_a_friend_only_gets_an_extra_check(
     simulator: ModuleType, client: AsyncClient
 ) -> None:
@@ -105,31 +115,59 @@ async def test_a_large_payment_to_a_friend_only_gets_an_extra_check(
     rng = random.Random(19)  # noqa: S311
     for number in (3, 10, 160, 191, 200):
         customer = simulator.known(number)
-        for event in simulator.unusually_large(rng, *customer) + simulator.large_purchase(
-            rng, *customer
-        ):
+        theft, *smaller = simulator.unusually_large(rng, *customer)
+        assert [event.fields["amount_paise"] < 5_000_000 for event in smaller] == [True] * 3
+        for event in (theft, *simulator.large_purchase(rng, *customer)):
             result = await simulator.send(client, API_KEY, event)
             assert result["outcome"] == "challenge"
             assert [reason["rule"] for reason in result["reasons"]] == ["High amount"]
 
 
-@pytest.mark.usefixtures("demo_customers")
+@pytest.mark.usefixtures("clean_slate")
 async def test_the_money_goes_only_if_the_check_is_passed(
     simulator: ModuleType, client: AsyncClient, analyst: AsyncClient
 ) -> None:
     rng = random.Random(31)  # noqa: S311
-    for number, check, passed in ((3, "passed", 1), (4, "failed", 0), (5, "no_answer", 0)):
+    for number, ends in enumerate(
+        (("passed",), ("failed",), ("no_answer",), ("no_answer", "passed")), start=3
+    ):
         events = simulator.large_purchase(rng, *simulator.known(number))
-        story = simulator.Story(events, check=check)
+        assert events[0].fields == events[1].fields
+        story = simulator.Story(events, ends=ends, tries=True)
         lines: list[str] = []
         await simulator.simulate(client, API_KEY, [story], rng, show=lines.append)
-        assert (story.outcomes, story.checks) == (["challenge"], [bool(passed)])
-        assert story.disturbed is story.caught is not passed
-        assert lines[0].endswith(f"High amount. Extra check: {check.replace('_', ' ')}")
-        assert re.search(rf"Honest customers +1 +{passed}\n", simulator.summary([story]))
-        saved = (await analyst.get(f"/api/transactions/{story.decision_ids[0]}")).json()
-        assert saved["extra_check"]["result"] == check
-        assert saved["extra_check"]["went_ahead"] is bool(passed)
+        # The second try is needed only if the first one didn't work. The last end repeats.
+        happened = ends[:1] if ends[0] == "passed" else (ends * 2)[:2]
+        assert story.outcomes == ["challenge"] * len(happened)
+        assert story.checks == [end == "passed" for end in happened]
+        assert story.disturbed is story.caught is (ends[-1] != "passed")
+        assert [line.split("check: ")[1] for line in lines] == [
+            end.replace("_", " ") for end in happened
+        ]
+        table = rf"Honest customers +{len(happened)} +{happened.count('passed')}\n"
+        assert re.search(table, simulator.summary([story]))
+        for decision_id, end in zip(story.decision_ids, happened, strict=True):
+            saved = (await analyst.get(f"/api/transactions/{decision_id}")).json()
+            assert saved["extra_check"]["result"] == end
+            assert saved["extra_check"]["went_ahead"] is (end == "passed")
+
+
+@pytest.mark.usefixtures("clean_slate")
+async def test_only_the_new_rules_stop_a_thief_who_tries_less(
+    simulator: ModuleType, client: AsyncClient
+) -> None:
+    """The amounts after the first are too small for any other rule."""
+    rng = random.Random(41)  # noqa: S311
+    for number in (7, 181, 190):
+        customer = simulator.known(number)
+        reasons = []
+        for event in simulator.unusually_large(rng, *customer):
+            result = await simulator.send(client, API_KEY, event)
+            reasons.append([reason["rule"] for reason in result["reasons"]])
+            if result["outcome"] == "challenge":
+                await simulator.end_check(client, API_KEY, event, result["decision_id"], "failed")
+        again, several = "Extra check not passed", "Several extra checks not passed"
+        assert reasons == [["High amount"], [again], [again], [several, again]]
 
 
 async def test_a_check_that_is_not_for_a_payment_is_not_reported(
@@ -144,27 +182,56 @@ async def test_a_check_that_is_not_for_a_payment_is_not_reported(
 def test_half_of_the_thieves_and_most_buyers_pass_their_check(simulator: ModuleType) -> None:
     stories = simulator.plan(random.Random(37), normal=1_000, attacks=28)  # noqa: S311
 
-    def checks(kind: str) -> list[str]:
-        return [story.check for story in stories if kind in (story.attack, story.lookalike)]
+    def checks(kind: str) -> list[tuple[str, ...]]:
+        return [story.ends for story in stories if kind in (story.attack, story.lookalike)]
 
     for attack in simulator.ATTACKS:
-        assert checks(attack) == ["failed", "passed", "failed", "passed"]
-    # So a normal run, with one of these, has no honest customer who gives up.
-    assert checks("Large purchase") == ["passed", "passed", "passed", "no_answer", "passed"]
-    assert set(checks("Rent deposit")) == {"passed"}
+        assert checks(attack) == [("failed",), ("passed",)] * 2
+    # So in a normal run, with one of these, the honest customer passes the first time.
+    first_time, late = ("passed",), ("no_answer", "passed")
+    assert checks("Large purchase") == [first_time] * 3 + [late, first_time]
+    assert set(checks("Rent deposit")) == {first_time}
 
 
-def test_those_who_make_large_purchases_do_nothing_else(simulator: ModuleType) -> None:
-    """Otherwise a theft from them would later look usual, and be missed."""
-    buyers = {simulator.known(number)[0] for number in range(191, 201)}
+def test_some_customers_do_nothing_else(simulator: ModuleType) -> None:
+    """After a large purchase, a theft would later look usual, and be missed. And after failed
+    checks, honest payments would be held for a day, as if by mistake.
+    """
+    targets, buyers = (
+        {simulator.known(number)[0] for number in numbers}
+        for numbers in (range(181, 191), range(191, 201))
+    )
     for seed in range(20):
         stories = simulator.plan(random.Random(seed), normal=1_000, attacks=100)  # noqa: S311
         bought = [story for story in stories if story.lookalike == "Large purchase"]
-        customers = [event.customer for story in bought for event in story.events]
-        assert len(customers) == len(set(customers)) == 5
-        assert set(customers) <= buyers
-        others = {e.customer for story in stories if story not in bought for e in story.events}
-        assert not others & buyers
+        failed = [
+            story
+            for story in stories
+            if story.attack == "Unusually large payment" and story.ends == ("failed",)
+        ]
+        for special, pool, count in ((bought, buyers, 5), (failed, targets, 7)):
+            customers = [{event.customer for event in story.events} for story in special]
+            assert len(customers) == len(set.union(*customers)) == count
+            assert set.union(*customers) <= pool
+        ordinary = [story for story in stories if story not in bought + failed]
+        others = {event.customer for story in ordinary for event in story.events}
+        assert not others & (buyers | targets)
+
+
+def test_a_later_success_makes_up_only_for_a_failed_try(simulator: ModuleType) -> None:
+    events = [simulator.payment("a", "b", 10) for _ in range(2)]
+
+    def disturbed(*went_ahead: bool, tries: bool) -> bool:
+        story = simulator.Story(events, tries=tries, went_ahead=list(went_ahead))
+        found: bool = story.disturbed
+        return found
+
+    # Two payments for two things. One of them was stopped by mistake.
+    assert disturbed(False, True, tries=False)
+    assert not disturbed(True, True, tries=False)
+    # Two tries to pay for one thing.
+    assert not disturbed(False, True, tries=True)
+    assert disturbed(False, False, tries=True)
 
 
 def test_an_emptied_account_that_was_missed_is_explained(simulator: ModuleType) -> None:
@@ -331,7 +398,7 @@ FIGURES = {
 }
 
 
-@pytest.mark.usefixtures("demo_customers")
+@pytest.mark.usefixtures("clean_slate")
 async def test_the_results_page_shows_what_the_simulator_expects(
     simulator: ModuleType, app: FastAPI, client: AsyncClient, analyst: AsyncClient
 ) -> None:
@@ -351,7 +418,12 @@ async def test_the_results_page_shows_what_the_simulator_expects(
     stories += [
         simulator.Story([simulator.payment(busy, f"dev_{busy}", 10) for _ in range(12)]),
         simulator.Story([simulator.payment(big, f"dev_{big}", 25_000.50)]),
-        simulator.Story(simulator.large_purchase(rng, *simulator.known(200)), check="no_answer"),
+        # And one whose code came too late the first time.
+        simulator.Story(
+            simulator.large_purchase(rng, *simulator.known(200)),
+            ends=("no_answer", "passed"),
+            tries=True,
+        ),
     ]
     before = await results()
     await simulator.simulate(client, API_KEY, stories, rng, show=lambda _: None)

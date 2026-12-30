@@ -24,7 +24,7 @@ async def seed(settings: Settings) -> None:
         await seed_all(session, SeedSettings())
         await add_history(session, "e2e_regular", "e2e_landlord", [4_000, 100, 250, 900, 60])
         # They know their payee, so a large payment to it is challenged and not held.
-        for customer in ("e2e_shopper_1", "e2e_shopper_2"):
+        for customer in ("e2e_shopper_1", "e2e_shopper_2", "e2e_shopper_3"):
             await add_history(session, customer, "e2e_garage", [1_000])
     await engine.dispose()
 

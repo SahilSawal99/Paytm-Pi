@@ -8,6 +8,7 @@ import { UsualPayments } from "@/components/usual-payments";
 import { accountPath, formatPaise, formatValue } from "@/lib/format";
 import { EVENT_TYPES } from "@/lib/labels";
 import type { TransactionDetail } from "@/lib/types";
+import { withQuery } from "@/lib/use-url-filters";
 
 export function transactionTitle(
   transaction: Pick<TransactionDetail, "type" | "amount_paise">,
@@ -16,6 +17,10 @@ export function transactionTitle(
     ? EVENT_TYPES[transaction.type]
     : `Payment of ${formatPaise(transaction.amount_paise)}`;
 }
+
+/** Whether the customer had failed or not answered extra checks when this payment came in. */
+export const hadFailedChecks = ({ facts }: TransactionDetail) =>
+  facts.some((fact) => fact.name === "checks_not_passed_24h" && fact.value > 0);
 
 export function TransactionDetails({
   transaction,
@@ -54,6 +59,17 @@ export function TransactionDetails({
                 </li>
               ))}
             </ul>
+          )}
+          {hadFailedChecks(transaction) && (
+            <Link
+              href={withQuery("/transactions", {
+                customer: transaction.customer_id,
+                outcome: "challenge",
+              })}
+              className="mt-3 inline-block text-sm text-link hover:underline"
+            >
+              See this customer&apos;s extra checks
+            </Link>
           )}
         </CardContent>
       </Card>

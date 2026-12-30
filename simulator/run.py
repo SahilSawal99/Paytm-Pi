@@ -35,6 +35,9 @@ KNOWN_CUSTOMERS = 200
 # The last ones make large purchases and nothing else. After such a purchase, a large payment is no
 # longer unusual for them, so if anyone could make one, each run would hide more emptied accounts.
 BUYERS = 10
+# The ones before them are robbed by thieves who can't pass an extra check, and do nothing else.
+# Their payments are then held for a day, which would look like mistakes in later runs.
+TARGETS = 10
 
 ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
 
@@ -55,8 +58,10 @@ class Story:
     attack: str | None = None
     # Ordinary activity that looks a little like an attack.
     lookalike: str | None = None
-    # How it ends if RiskShield asks for an extra check: "passed", "failed" or "no_answer".
-    check: str = "passed"
+    # How its extra checks end, in order: "passed", "failed" or "no_answer". The last one repeats.
+    ends: tuple[str, ...] = ("passed",)
+    # Each event is another try, so the rest aren't sent once one goes ahead.
+    tries: bool = False
     # One for each event that was sent. A stop gets "stop" and no ID, because it isn't decided on.
     outcomes: list[str] = field(default_factory=list)
     decision_ids: list[str] = field(default_factory=list)
@@ -70,8 +75,16 @@ class Story:
 
     @property
     def disturbed(self) -> bool:
-        """For ordinary activity, stopping any event is a mistake."""
-        return not all(self.went_ahead)
+        """For ordinary activity, stopping any event is a mistake, unless trying again worked."""
+        return not (self.went_ahead[-1] if self.tries else all(self.went_ahead))
+
+    @property
+    def done(self) -> bool:
+        return self.tries and any(self.went_ahead)
+
+    @property
+    def next_check(self) -> str:
+        return self.ends[min(len(self.checks), len(self.ends) - 1)]
 
     @property
     def checks(self) -> list[bool]:
@@ -181,8 +194,12 @@ def rent_deposit(rng: random.Random, customer: str, device: str) -> list[Event]:
 
 
 def large_purchase(rng: random.Random, customer: str, device: str) -> list[Event]:
-    """They buy a friend's car, say. No rule can tell it from a theft, but an extra check might."""
-    return [payment(customer, device, rng.randint(50_000, 150_000), friend_of(customer))]
+    """They buy a friend's car, say. No rule can tell it from a theft, but an extra check might.
+
+    If it doesn't work, they try the same again.
+    """
+    price = rng.randint(50_000, 150_000)
+    return [payment(customer, device, price, friend_of(customer)) for _ in range(2)]
 
 
 Behaviour = Callable[[random.Random, str, str], list[Event]]
@@ -201,8 +218,8 @@ LOOKS_LIKE = {
 }
 # One of these for every 50 ordinary activities.
 LOOKALIKE_EVERY = 50
-# How the extra checks of large purchases end, in turn. Honest customers sometimes give up.
-BUYERS_CHECKS = ("passed", "passed", "passed", "no_answer")
+# How the extra checks of large purchases end, in turn. Sometimes the code arrives too late.
+BUYERS_CHECKS = (("passed",), ("passed",), ("passed",), ("no_answer", "passed"))
 
 
 # --- Attacks, one for each kind of fraud the starter rules look for ---
@@ -236,8 +253,13 @@ def rapid_payments(rng: random.Random, customer: str, device: str) -> list[Event
 
 
 def unusually_large(rng: random.Random, customer: str, device: str) -> list[Event]:
-    """To somebody they have paid before, so it isn't held but only given an extra check."""
-    return [payment(customer, device, rng.randint(50_000, 150_000), friend_of(customer))]
+    """To somebody they have paid before, so it isn't held but only given an extra check.
+
+    A thief who doesn't pass it tries smaller and smaller amounts.
+    """
+    amounts = ((50_000, 150_000), (30_000, 49_000), (10_000, 29_000), (1_000, 9_000))
+    friend = friend_of(customer)
+    return [payment(customer, device, rng.randint(low, high), friend) for low, high in amounts]
 
 
 def mule_ring(rng: random.Random, customer: str, device: str) -> list[Event]:
@@ -270,9 +292,11 @@ ATTACKS: dict[str, Behaviour] = {
     "Mule ring": mule_ring,
     "Emptied account": emptied_account,
 }
-# How a thief's extra check ends, in turn for each kind. Some have the customer's phone, or trick
+# How a thief's extra checks end, in turn for each kind. Some have the customer's phone, or trick
 # them into giving away the code.
-THIEVES_CHECKS = ("failed", "passed")
+THIEVES_CHECKS = (("failed",), ("passed",))
+# In these, each event is another try.
+TRIED_AGAIN = {"Unusually large payment", "Large purchase"}
 
 
 # Not one of the attacks above, because no rule notices it. Only the customer can. That's because
@@ -304,16 +328,21 @@ def stolen_phone(rng: random.Random) -> list[Event]:
 def plan(rng: random.Random, normal: int, attacks: int) -> list[Story]:
     """Attack each kind in turn, on customers who take no part in the ordinary traffic."""
     first_buyer = KNOWN_CUSTOMERS - BUYERS + 1
-    numbers = rng.sample(range(1, first_buyer), first_buyer - 1)
+    first_target = first_buyer - TARGETS
+    numbers = rng.sample(range(1, first_target), first_target - 1)
+    targets = rng.sample(range(first_target, first_buyer), TARGETS)
     buyers = rng.sample(range(first_buyer, KNOWN_CUSTOMERS + 1), BUYERS)
     victims, others = numbers[:attacks], numbers[attacks:]
     kinds = list(ATTACKS)
     stories = []
     for index, victim in enumerate(victims):
         turn, which = divmod(index, len(kinds))
-        events = ATTACKS[kinds[which]](rng, *known(victim))
-        check = THIEVES_CHECKS[turn % len(THIEVES_CHECKS)]
-        stories.append(Story(events, attack=kinds[which], check=check))
+        kind, thief_ends = kinds[which], THIEVES_CHECKS[turn % len(THIEVES_CHECKS)]
+        customer = known(victim)
+        if kind == "Unusually large payment" and "passed" not in thief_ends:
+            customer = known(targets.pop())
+        events = ATTACKS[kind](rng, *customer)
+        stories.append(Story(events, attack=kind, ends=thief_ends, tries=kind in TRIED_AGAIN))
     for _ in range(0, attacks, STOLEN_PHONE_EVERY):
         stories.append(Story(stolen_phone(rng), attack=STOLEN_PHONE))
     lookalikes = list(LOOKALIKES)
@@ -322,12 +351,13 @@ def plan(rng: random.Random, normal: int, attacks: int) -> list[Story]:
         customer = known(others[index % len(others)])
         if index % LOOKALIKE_EVERY == 0:
             turn, which = divmod(index // LOOKALIKE_EVERY, len(lookalikes))
-            name, check = lookalikes[which], "passed"
+            name = lookalikes[which]
+            ends: tuple[str, ...] = ("passed",)
             if name == "Large purchase":
                 customer = known(buyers[turn % BUYERS])
-                check = BUYERS_CHECKS[turn % len(BUYERS_CHECKS)]
+                ends = BUYERS_CHECKS[turn % len(BUYERS_CHECKS)]
             events = LOOKALIKES[name](rng, *customer)
-            stories.append(Story(events, lookalike=name, check=check))
+            stories.append(Story(events, lookalike=name, ends=ends, tries=name in TRIED_AGAIN))
             continue
         is_new = rng.random() < 0.03
         stories.append(new_customer(rng) if is_new else ordinary_event(rng, *customer))
@@ -411,11 +441,13 @@ async def simulate(
 ) -> list[Story]:
     """Send every event and note the outcomes in its story."""
     for story, event in shuffled(rng, stories):
+        if story.done:
+            continue
         result = await send(client, api_key, event)
         outcome, decision_id, check = result["outcome"], result["decision_id"], None
         went_ahead = outcome not in STOPPED
         if outcome == "challenge":
-            check = story.check
+            check = story.next_check
             went_ahead = await end_check(client, api_key, event, decision_id, check)
         story.outcomes.append(outcome)
         story.decision_ids.append(decision_id)
@@ -512,7 +544,7 @@ def payments(stories: list[Story]) -> list[Payment]:
     found = []
     for story in stories:
         fraud, after_stop = story.attack is not None, False
-        # A run that was stopped early has more events than answers.
+        # There are more events than answers if the run was stopped early, or if a try worked.
         answers = zip(
             story.events, story.outcomes, story.decision_ids, story.went_ahead, strict=False
         )

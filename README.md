@@ -73,8 +73,9 @@ Now open <http://localhost:3000>. After a restart of your computer, run
    rent deposits, which look just like an emptied account, so they are held by mistake.
 
    Some large payments get an extra check: two thefts and an honest customer's large purchase. One
-   thief fails it, and the other passes, so that money goes. There is also a thief with a new
-   customer's stolen phone, whose payments no rule notices, until the customer stops them all.
+   thief passes it, so that money goes. The other fails, tries smaller and smaller amounts, and is
+   held in the end. There is also a thief with a new customer's stolen phone, whose payments no rule
+   notices, until the customer stops them all.
 3. Open **Results** and choose **Last 24 hours**. At the end of its run, the simulator reports which
    payments were fraud, as victims do in real life, and prints what that adds to this page. If you
    sent nothing else that day, the figures are the same. Longer periods include the made-up past
@@ -82,7 +83,8 @@ Now open <http://localhost:3000>. After a restart of your computer, run
 4. Under "What happened to fraud", choose **Allowed** or **Passed the extra check** to see fraud
    that got through.
 5. Open **Cases**, choose a held payment, compare it with what is usual for the customer, add a
-   note, then approve or reject it.
+   note, then approve or reject it. If "Several extra checks not passed" is among the reasons, there
+   is a link to those checks.
 6. Open **Accounts** and choose "Payments stopped" to find the customer with the stolen phone.
    Open the account to see their stop, and allow payments again.
 7. Sign in as the admin to edit **Rules** and read the **Audit log**.
@@ -90,13 +92,14 @@ Now open <http://localhost:3000>. After a restart of your computer, run
 To judge the payments yourself, add `--no-reports`. Results then counts fraud that got through as
 genuine until you mark it.
 
-In the simulator, every second thief passes the extra check, and one in four large purchases is
-stopped because the customer doesn't answer. Those shares are made up, so they can't tell you how
-well extra checks work.
+In the simulator, every second thief passes the extra check. In one of four large purchases the
+customer doesn't answer in time, tries again and passes. Those shares are made up, so they can't
+tell you how well extra checks work.
 
 For more traffic: `uv run simulator/run.py --normal 1000 --attacks 21 --rate 25`. If you run
 it again within half an hour, some ordinary customers may be stopped, because they were
-attacked in the earlier run or their payments from both runs add up to too many.
+attacked in the earlier run or their payments from both runs add up to too many. Within a day, a
+thief who can't pass an extra check may pick the same customer again, and is then held right away.
 
 The made-up customers' past payments slowly become too old. After about two months, run the seed
 step again to add new ones. Otherwise the simulator's emptied accounts are no longer noticed. No
