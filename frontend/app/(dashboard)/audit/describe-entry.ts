@@ -52,6 +52,16 @@ export function describeEntry({ action, details, target_id }: AuditEntry): {
       };
     case "account.cleared":
       return { text: `Cleared account ${details.account_id}`, ...account };
+    case "account.payments_stopped":
+      return {
+        text: `Stopped payments from ${details.account_id}`,
+        ...account,
+      };
+    case "account.payments_allowed":
+      return {
+        text: `Allowed payments from ${details.account_id} again`,
+        ...account,
+      };
     case "payment.marked_fraud":
       return { text: `Marked as fraud: ${payment()}`, ...transaction };
     case "payment.marked_genuine":

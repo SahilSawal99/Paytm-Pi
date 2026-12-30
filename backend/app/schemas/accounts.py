@@ -46,6 +46,7 @@ class AccountFilter(StrEnum):
     ACTIVE = "active"  # received money in the last 24 hours
     MULE = "mule"
     CLEARED = "cleared"
+    STOPPED = "stopped"  # the customer's payments are stopped
     ALL = "all"
 
 
@@ -53,6 +54,7 @@ class AccountSummary(BaseModel):
     account_id: str
     # Empty when nobody has reviewed the account, or a clearing has expired.
     verdict: AccountVerdict | None
+    payments_stopped: bool
     senders_24h: int
     received_24h_paise: int
     sent_24h_paise: int
@@ -62,7 +64,7 @@ class AccountSummary(BaseModel):
 class AccountDetail(AccountSummary):
     # Newest first.
     reviews: list[AccountReviewResponse]
-    # Newest first, so the first one says whether payments are stopped now.
+    # Newest first.
     payment_stops: list[PaymentStopResponse]
 
 

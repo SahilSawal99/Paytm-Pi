@@ -1,11 +1,4 @@
-"use client";
-
-import { useQueryClient } from "@tanstack/react-query";
-import { useId, useState } from "react";
-
-import { ConfirmDialog } from "@/components/confirm-dialog";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
+import { NoteDialog } from "@/components/note-dialog";
 import { api } from "@/lib/api";
 import type { AccountVerdict, PaymentVerdict } from "@/lib/types";
 
@@ -23,32 +16,13 @@ export function ReviewDialog({
   description: string;
   confirmLabel: string;
 }) {
-  const queryClient = useQueryClient();
-  const noteId = useId();
-  const [note, setNote] = useState("");
-
   return (
-    <ConfirmDialog
+    <NoteDialog
       {...dialog}
-      ready={note.trim() !== ""}
-      onConfirm={async () => {
-        await api(`${path}/review`, {
-          method: "POST",
-          body: { verdict, note },
-        });
-        setNote("");
-        await queryClient.invalidateQueries();
-      }}
-    >
-      <div className="space-y-2">
-        <Label htmlFor={noteId}>Why? This is kept with the review.</Label>
-        <Textarea
-          id={noteId}
-          value={note}
-          maxLength={2000}
-          onChange={(event) => setNote(event.target.value)}
-        />
-      </div>
-    </ConfirmDialog>
+      label="Why? This is kept with the review."
+      onSave={(note) =>
+        api(`${path}/review`, { method: "POST", body: { verdict, note } })
+      }
+    />
   );
 }

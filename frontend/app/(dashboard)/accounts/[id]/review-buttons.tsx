@@ -11,7 +11,7 @@ export function ReviewButtons({
   verdict: AccountVerdict | null;
 }) {
   return (
-    <div className="flex gap-3">
+    <>
       {verdict !== "cleared" && (
         <ReviewDialog
           path={accountPath(id)}
@@ -36,6 +36,6 @@ export function ReviewButtons({
           confirmLabel="Mark account"
         />
       )}
-    </div>
+    </>
   );
 }

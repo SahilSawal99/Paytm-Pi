@@ -3,7 +3,7 @@
 import { Search } from "lucide-react";
 import Link from "next/link";
 
-import { VerdictBadge } from "@/components/badges";
+import { PaymentsStoppedBadge, VerdictBadge } from "@/components/badges";
 import { FilterSelect } from "@/components/filter-select";
 import { PageHeader } from "@/components/page-header";
 import { PagedTable } from "@/components/paged-table";
@@ -20,6 +20,7 @@ const SHOW = {
   active: "Paid in the last 24 hours",
   mule: "Confirmed mules",
   cleared: "Cleared",
+  stopped: "Payments stopped",
   all: "All accounts",
 };
 
@@ -27,6 +28,7 @@ const EMPTY: Record<string, string> = {
   active: "No account has been paid in the last 24 hours.",
   mule: "No account is marked as a mule.",
   cleared: "No account is cleared at the moment.",
+  stopped: "No customer's payments are stopped at the moment.",
   all: "No accounts yet. They appear here as soon as an event mentions them.",
 };
 
@@ -105,7 +107,7 @@ export function AccountsView() {
                 <TableHead className="text-right">Received</TableHead>
                 <TableHead className="text-right">Sent</TableHead>
                 <TableHead className="text-right">Passed on</TableHead>
-                <TableHead>Review</TableHead>
+                <TableHead>Status</TableHead>
               </TableRow>
             }
             row={(item) => (
@@ -132,7 +134,11 @@ export function AccountsView() {
                   {passedOn(item)}
                 </TableCell>
                 <TableCell>
-                  {item.verdict ? <VerdictBadge verdict={item.verdict} /> : "–"}
+                  <div className="flex gap-1">
+                    {item.payments_stopped && <PaymentsStoppedBadge />}
+                    {item.verdict && <VerdictBadge verdict={item.verdict} />}
+                    {!item.payments_stopped && !item.verdict && "–"}
+                  </div>
                 </TableCell>
               </TableRow>
             )}

@@ -165,11 +165,13 @@ def _refs(show: AccountFilter) -> Subquery:
             select(Customer.external_ref.label("ref")),
             select(Event.payee_ref).where(Event.payee_ref.is_not(None)),
         ).subquery()
+    if show == AccountFilter.STOPPED:
+        return _stopped()
     verdicts = _current_verdicts()
     return select(verdicts.c.ref).where(verdicts.c.verdict == AccountVerdict(show)).subquery()
 
 
-def _summaries(refs: Subquery, only: str | None = None) -> Select[Any]:
+def _summaries(refs: Subquery, only: str | None = None) -> Select[*tuple[Any, ...]]:
     """Each account's last 24 hours. `only` keeps the totals to one account, for speed."""
     recent = Transfer.moved_at > func.now() - WINDOW
     # Grouped by sender first, so each person counts once.
@@ -194,10 +196,12 @@ def _summaries(refs: Subquery, only: str | None = None) -> Select[Any]:
     )
     sent = paid_out.group_by(Transfer.payer_ref).subquery()
     verdicts = _current_verdicts()
+    stopped = _stopped()
     return (
         select(
             refs.c.ref,
             verdicts.c.verdict,
+            stopped.c.ref.is_not(None).label("stopped"),
             func.coalesce(received.c.senders, 0).label("senders"),
             func.coalesce(received.c.amount, 0).label("received"),
             func.coalesce(sent.c.amount, 0).label("sent"),
@@ -206,6 +210,23 @@ def _summaries(refs: Subquery, only: str | None = None) -> Select[Any]:
         .outerjoin(received, received.c.ref == refs.c.ref)
         .outerjoin(sent, sent.c.ref == refs.c.ref)
         .outerjoin(verdicts, verdicts.c.ref == refs.c.ref)
+        .outerjoin(stopped, stopped.c.ref == refs.c.ref)
+    )
+
+
+def _stopped() -> Subquery:
+    """The IDs of all customers whose payments are stopped now, in a column called ref."""
+    latest = (
+        select(PaymentStop.customer_id, PaymentStop.stopped)
+        .ext(distinct_on(PaymentStop.customer_id))
+        .order_by(PaymentStop.customer_id, PaymentStop.id.desc())
+        .subquery()
+    )
+    return (
+        select(Customer.external_ref.label("ref"))
+        .join(latest, latest.c.customer_id == Customer.id)
+        .where(latest.c.stopped)
+        .subquery()
     )
 
 
@@ -232,6 +253,7 @@ def _summary(row: Any) -> AccountSummary:
     return AccountSummary(
         account_id=row.ref,
         verdict=row.verdict,
+        payments_stopped=row.stopped,
         senders_24h=row.senders,
         received_24h_paise=int(row.received),
         sent_24h_paise=int(row.sent),

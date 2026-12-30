@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import Transfer
 from tests.test_accounts import collect, judge, new_account, pay, review
 from tests.test_dashboard_api import HELD_AMOUNT
+from tests.test_payment_stops import allow, staff_stop
 
 pytestmark = pytest.mark.usefixtures("seeded")
 
@@ -50,6 +51,7 @@ async def test_account_page_shows_the_last_24_hours_and_its_reviews(
     figures = {
         "account_id": account,
         "verdict": None,
+        "payments_stopped": False,
         "senders_24h": 2,
         "received_24h_paise": 60_000,
         "sent_24h_paise": 47_999,
@@ -101,6 +103,23 @@ async def test_list_filters(
     assert await ids(show="all") == [busy, quiet, mule, cleared]
     assert await ids(show="all", account=account[1:]) == []
     assert await ids(show="all", account="cust%") == []  # typed characters are not wildcards
+
+    # Whatever staff decided about the account itself, its payments can be stopped.
+    for name in (quiet, mule):
+        assert (await staff_stop(analyst, name)).status_code == 201
+    assert await ids(show="stopped") == [quiet, mule]
+    everyone = await read(analyst, "", account=account, show="all")
+    assert [
+        (item["account_id"], item["verdict"], item["payments_stopped"])
+        for item in everyone["items"]
+    ] == [
+        (busy, None, False),
+        (quiet, None, True),
+        (mule, "mule", True),
+        (cleared, "cleared", False),
+    ]
+    await allow(analyst, quiet)
+    assert await ids(show="stopped") == [mule]
 
     page = await read(analyst, "", account=account, show="all", page=2, page_size=3)
     assert [item["account_id"] for item in page["items"]] == [cleared]

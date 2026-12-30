@@ -84,7 +84,7 @@ test("accounts can be found by state and by ID", async ({ page, request }) => {
   await expect(rowFor(page, account)).toContainText("Confirmed mule");
 
   await page.getByRole("link", { name: "Audit log" }).click();
-  await page.getByLabel("Show").selectOption("Account reviews");
+  await page.getByLabel("Show").selectOption("Account actions");
   await page.getByRole("link", { name: `Marked account ${account}` }).click();
   await expect(page.getByRole("heading", { name: account })).toBeVisible();
 });

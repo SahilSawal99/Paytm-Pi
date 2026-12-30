@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 
-import { VerdictBadge } from "@/components/badges";
+import { PaymentsStoppedBadge, VerdictBadge } from "@/components/badges";
 import { DateTime } from "@/components/date-time";
 import { PageHeader } from "@/components/page-header";
 import { QueryView } from "@/components/query-view";
@@ -15,6 +15,7 @@ import { useApi } from "@/lib/use-api";
 import { withQuery } from "@/lib/use-url-filters";
 
 import { Network } from "./network";
+import { PaymentStopButton } from "./payment-stop-button";
 import { ReviewButtons } from "./review-buttons";
 
 export function AccountView({ id }: { id: string }) {
@@ -29,6 +30,7 @@ export function AccountView({ id }: { id: string }) {
           account ? (
             <>
               <span className="break-all">{account.account_id}</span>
+              {account.payments_stopped && <PaymentsStoppedBadge />}
               {account.verdict && <VerdictBadge verdict={account.verdict} />}
             </>
           ) : (
@@ -46,7 +48,12 @@ export function AccountView({ id }: { id: string }) {
           )
         }
       >
-        {account && <ReviewButtons id={id} verdict={account.verdict} />}
+        {account && (
+          <div className="flex flex-wrap gap-3">
+            <PaymentStopButton id={id} stopped={account.payments_stopped} />
+            <ReviewButtons id={id} verdict={account.verdict} />
+          </div>
+        )}
       </PageHeader>
       <QueryView query={query} notFound="No event has mentioned this account.">
         {(data) => (
@@ -67,11 +74,53 @@ export function AccountView({ id }: { id: string }) {
               </Stat>
             </div>
             <Network id={id} />
-            <Reviews reviews={data.reviews} />
+            <div className="grid items-start gap-4 lg:grid-cols-2">
+              <PaymentStops stops={data.payment_stops} />
+              <Reviews reviews={data.reviews} />
+            </div>
           </div>
         )}
       </QueryView>
     </>
+  );
+}
+
+function PaymentStops({ stops }: { stops: AccountDetail["payment_stops"] }) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>
+          <h2>Payment stops</h2>
+        </CardTitle>
+      </CardHeader>
+      <CardContent>
+        {stops.length === 0 ? (
+          <p className="text-muted-foreground">
+            This customer&apos;s payments have never been stopped.
+          </p>
+        ) : (
+          <ul className="space-y-3">
+            {stops.map((stop) => (
+              <li
+                key={stop.created_at}
+                className="rounded-lg bg-muted p-3 text-sm"
+              >
+                <p className="font-medium">
+                  {stop.stopped ? "Payments stopped" : "Payments allowed again"}
+                </p>
+                {stop.note && (
+                  <p className="break-words whitespace-pre-wrap">{stop.note}</p>
+                )}
+                <p className="mt-1 text-muted-foreground">
+                  {stop.changed_by ?? "The customer, in their app"},{" "}
+                  <DateTime value={stop.created_at} />
+                </p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 

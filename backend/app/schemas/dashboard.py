@@ -114,6 +114,8 @@ class CaseDetail(BaseModel):
     resolved_by: str | None
     resolved_at: datetime | None
     transaction: TransactionDetail
+    # Whether the customer's payments are stopped now. If so, the payment can't be approved.
+    payments_stopped: bool
     notes: list[CaseNoteResponse]
 
 

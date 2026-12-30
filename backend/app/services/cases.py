@@ -10,7 +10,7 @@ from app.models.enums import CaseStatus, Outcome
 from app.schemas.common import Page, PageParams
 from app.schemas.dashboard import CaseDetail, CaseNoteResponse, CaseSummary
 from app.services import audit
-from app.services.accounts import record_approved_transfer
+from app.services.accounts import payments_stopped, record_approved_transfer
 from app.services.payment_reviews import record_case_verdict
 from app.services.payment_stops import require_payments_allowed
 from app.services.transactions import get_transaction
@@ -71,14 +71,16 @@ async def list_cases(
 async def get_case(session: AsyncSession, case_id: UUID) -> CaseDetail:
     row = (
         await session.execute(
-            select(Case, User.email)
+            select(Case, User.email, payments_stopped(Event.customer_id).scalar_subquery())
+            .join(Decision, Decision.id == Case.decision_id)
+            .join(Event, Event.id == Decision.event_id)
             .outerjoin(User, User.id == Case.resolved_by)
             .where(Case.id == case_id)
         )
     ).one_or_none()
     if row is None:
         raise CaseNotFoundError
-    case, resolver = row
+    case, resolver, stopped = row
     notes = await session.execute(
         select(CaseNote, User.email)
         .join(User, User.id == CaseNote.author_id)
@@ -92,6 +94,7 @@ async def get_case(session: AsyncSession, case_id: UUID) -> CaseDetail:
         resolved_by=resolver,
         resolved_at=case.resolved_at,
         transaction=await get_transaction(session, case.decision_id),
+        payments_stopped=bool(stopped),
         notes=[
             CaseNoteResponse(id=note.id, author=author, body=note.body, created_at=note.created_at)
             for note, author in notes

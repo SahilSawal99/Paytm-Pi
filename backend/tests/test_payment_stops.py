@@ -75,7 +75,9 @@ async def history(staff: AsyncClient, customer: str) -> list[dict[str, Any]]:
     """Newest first."""
     response = await staff.get(f"/api/accounts/{customer}")
     assert response.status_code == 200
-    stops: list[dict[str, Any]] = response.json()["payment_stops"]
+    account = response.json()
+    stops: list[dict[str, Any]] = account["payment_stops"]
+    assert account["payments_stopped"] == bool(stops and stops[0]["stopped"])
     return stops
 
 
@@ -422,7 +424,15 @@ async def test_a_held_payment_waits_until_payments_are_allowed(
     app: FastAPI, client: AsyncClient, analyst: AsyncClient, customer: str
 ) -> None:
     later, never = [await held_case(client, analyst, customer) for _ in range(2)]
+
+    async def stopped() -> bool:
+        """What the case page says."""
+        found: bool = (await analyst.get(f"/api/cases/{later}")).json()["payments_stopped"]
+        return found
+
+    assert not await stopped()
     await stop(client, customer)
+    assert await stopped()
 
     refused = await analyst.post(f"/api/cases/{later}/approve")
     assert refused.status_code == 409
@@ -438,6 +448,7 @@ async def test_a_held_payment_waits_until_payments_are_allowed(
     assert again.json()["detail"] == "Someone has already resolved this case."
 
     await allow(analyst, customer)
+    assert not await stopped()
     assert (await analyst.post(f"/api/cases/{later}/approve")).status_code == 200
     assert await count(app, Transfer, customer) == 1
 

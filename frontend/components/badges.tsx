@@ -4,6 +4,7 @@ import {
   CircleCheck,
   CircleDot,
   CirclePause,
+  OctagonPause,
   ShieldCheck,
   ShieldQuestion,
   TriangleAlert,
@@ -65,6 +66,15 @@ export function VerdictBadge({
     <Badge className={cn("gap-1", className)}>
       <Icon aria-hidden="true" />
       {VERDICTS[verdict]}
+    </Badge>
+  );
+}
+
+export function PaymentsStoppedBadge() {
+  return (
+    <Badge className="gap-1 bg-orange-200 text-orange-950">
+      <OctagonPause aria-hidden="true" />
+      Payments stopped
     </Badge>
   );
 }

@@ -18,7 +18,7 @@ const CATEGORIES = {
   login: "Sign-ins",
   rule: "Rule changes",
   case: "Case actions",
-  account: "Account reviews",
+  account: "Account actions",
   payment: "Payment verdicts",
 };
 

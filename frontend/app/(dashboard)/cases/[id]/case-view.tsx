@@ -1,6 +1,8 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
+import { OctagonPause } from "lucide-react";
+import Link from "next/link";
 
 import { CaseStatusBadge, OutcomeBadge } from "@/components/badges";
 import { ConfirmDialog } from "@/components/confirm-dialog";
@@ -11,13 +13,17 @@ import {
   TransactionDetails,
   transactionTitle,
 } from "@/components/transaction-details";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
+import { accountPath } from "@/lib/format";
 import { CASE_STATUSES } from "@/lib/labels";
 import type { CaseDetail } from "@/lib/types";
 import { useApi } from "@/lib/use-api";
 
 import { CaseNotes } from "./case-notes";
+
+const STOPPED_NOTICE = "payments-stopped";
 
 export function CaseView({ id }: { id: string }) {
   const queryClient = useQueryClient();
@@ -73,7 +79,17 @@ export function CaseView({ id }: { id: string }) {
               onConfirm={() => resolve("reject")}
             />
             <ConfirmDialog
-              trigger={<Button size="lg">Approve</Button>}
+              trigger={
+                <Button
+                  size="lg"
+                  disabled={item.payments_stopped}
+                  aria-describedby={
+                    item.payments_stopped ? STOPPED_NOTICE : undefined
+                  }
+                >
+                  Approve
+                </Button>
+              }
               title="Approve this payment?"
               description="This records the payment as genuine and closes the case. You can't undo it. The result stays in RiskShield and isn't sent to the payment system."
               confirmLabel="Approve payment"
@@ -85,6 +101,23 @@ export function CaseView({ id }: { id: string }) {
       <QueryView query={query} notFound="This case doesn't exist.">
         {(data) => (
           <div className="space-y-4">
+            {data.status === "open" && data.payments_stopped && (
+              <Alert role="status">
+                <OctagonPause aria-hidden="true" />
+                <AlertTitle id={STOPPED_NOTICE}>
+                  This customer&apos;s payments are stopped, so this one
+                  can&apos;t be approved.
+                </AlertTitle>
+                <AlertDescription>
+                  You can reject it now, or wait until payments are allowed
+                  again on{" "}
+                  <Link href={accountPath(data.transaction.customer_id)}>
+                    the customer&apos;s account page
+                  </Link>
+                  .
+                </AlertDescription>
+              </Alert>
+            )}
             <TransactionDetails transaction={data.transaction} />
             <CaseNotes caseId={data.id} notes={data.notes} />
           </div>

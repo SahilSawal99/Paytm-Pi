@@ -118,12 +118,15 @@ export type CaseDetail = {
   resolved_by: string | null;
   resolved_at: string | null;
   transaction: TransactionDetail;
+  /** The customer's payments are stopped now, so this one can't be approved. */
+  payments_stopped: boolean;
   notes: { id: string; author: string; body: string; created_at: string }[];
 };
 
 export type AccountSummary = {
   account_id: string;
   verdict: AccountVerdict | null;
+  payments_stopped: boolean;
   senders_24h: number;
   received_24h_paise: number;
   sent_24h_paise: number;
@@ -139,6 +142,16 @@ export type AccountDetail = AccountSummary & {
     reviewed_by: string;
     created_at: string;
     expires_at: string | null;
+  }[];
+  /** Newest first. */
+  payment_stops: {
+    /** False when payments were allowed again. */
+    stopped: boolean;
+    /** Only there when payments were allowed again. */
+    note: string | null;
+    /** Null when the customer's app stopped them. */
+    changed_by: string | null;
+    created_at: string;
   }[];
 };
 
