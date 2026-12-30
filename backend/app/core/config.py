@@ -1,17 +1,18 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+ENV_FILE = SettingsConfigDict(env_file=REPO_ROOT / ".env", extra="ignore")
 
 
 class Settings(BaseSettings):
     """Read from environment variables, then from .env in the repository root."""
 
-    model_config = SettingsConfigDict(env_file=REPO_ROOT / ".env", extra="ignore")
+    model_config = ENV_FILE
 
     postgres_user: str
     postgres_password: SecretStr
@@ -19,6 +20,13 @@ class Settings(BaseSettings):
     postgres_host: str = "127.0.0.1"
     postgres_port: int = 5434
     redis_url: str = "redis://127.0.0.1:6380/0"
+
+    jwt_secret: SecretStr = Field(min_length=32)
+    session_hours: int = Field(default=8, ge=1, le=24)
+    # Turn off only for plain-HTTP use on your own machine.
+    cookie_secure: bool = True
+    # Where the dashboard is served. Browser writes from anywhere else are refused.
+    allowed_origins: list[str] = ["http://localhost:3000", "http://127.0.0.1:3000"]
 
     @property
     def database_url(self) -> URL:
@@ -30,6 +38,17 @@ class Settings(BaseSettings):
             port=self.postgres_port,
             database=self.postgres_db,
         )
+
+
+class SeedSettings(BaseSettings):
+    """Accounts created by `python -m app.seed`. The API itself never reads these."""
+
+    model_config = ENV_FILE
+
+    seed_admin_email: str
+    seed_admin_password: SecretStr = Field(min_length=12)
+    seed_analyst_email: str
+    seed_analyst_password: SecretStr = Field(min_length=12)
 
 
 @lru_cache
