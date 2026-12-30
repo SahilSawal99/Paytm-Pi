@@ -25,7 +25,7 @@ export function VerdictButtons({ path }: { path: string }) {
         verdict="fraud"
         trigger={<Button size="lg">Mark as fraud</Button>}
         title="Mark this payment as fraud?"
-        description="This records how the payment turned out. It doesn't change the decision, bring the money back or stop later payments. You can mark it again later."
+        description="This records how the payment turned out. It doesn't change the decision, bring the money back or stop later payments. It will no longer count as usual for this customer. You can mark it again later."
         confirmLabel="Save as fraud"
       />
     </>

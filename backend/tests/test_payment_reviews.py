@@ -310,7 +310,7 @@ async def test_a_victim_can_correct_an_approval(
 async def test_a_verdict_changes_nothing_else(
     app: FastAPI, client: AsyncClient, analyst: AsyncClient, customer: str
 ) -> None:
-    """No case is closed, no money or account changes, and later payments are treated the same."""
+    """No case is closed, no money or account changes, and later payments aren't stopped for it."""
     payee = f"payee_{uuid4()}"
     allowed = await send(client, customer, payee_id=payee)
     held = await send(client, customer, payee_id=payee, amount_paise=HELD_AMOUNT)

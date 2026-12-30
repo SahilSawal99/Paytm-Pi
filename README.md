@@ -177,8 +177,9 @@ A payment's verdict is fraud or genuine. It can come from three places, even day
 - **A case**: rejecting it says fraud, and approving it says genuine. While a payment's case is
   open, staff decide it there.
 
-The latest verdict counts, and earlier ones are kept. Verdicts only measure RiskShield. They
-don't close a case, mark an account or change a decision.
+The latest verdict counts, and earlier ones are kept. Verdicts are for measuring RiskShield. They
+don't close a case, mark an account or change a decision that was made. They affect later payments
+in only one way: fraud doesn't count as [usual](#unusual-payments) for that customer.
 
 **Results** and rule tests judge payments like this:
 
@@ -229,7 +230,8 @@ payment in the past 90 days.
   payment if that is more. A thief who waits 24 hours after a first small payment isn't noticed.
 - Honest customers make large first payments too, such as a rent deposit. Those are held until
   staff approve them.
-- Marking a payment as fraud doesn't change what counts as usual.
+- Payments marked as fraud don't count as usual. So once a theft is reported, it doesn't make the
+  next one look normal. If they are marked as genuine later, they count again.
 - Only the latest 1,000 payments are compared, to keep decisions fast for businesses.
 
 ## Money through an account

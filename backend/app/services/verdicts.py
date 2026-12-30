@@ -1,8 +1,9 @@
 """How payments turned out. Everything that measures decisions judges payments this way."""
 
 from enum import StrEnum
+from typing import Any
 
-from sqlalchemy import ColumnElement, String, case, func, literal, select
+from sqlalchemy import ColumnElement, String, case, false, func, literal, select
 from sqlalchemy.dialects.postgresql import distinct_on
 
 from app.models import Decision, PaymentReview
@@ -21,6 +22,18 @@ LATEST_VERDICTS = (
     .order_by(PaymentReview.decision_id, PaymentReview.id.desc())
     .subquery("latest_verdicts")
 )
+
+
+def marked_as_fraud(decision_id: Any) -> ColumnElement[bool]:
+    """By the latest verdict. For a few payments, this is faster than joining LATEST_VERDICTS."""
+    latest = (
+        select(PaymentReview.verdict)
+        .where(PaymentReview.decision_id == decision_id)
+        .order_by(PaymentReview.id.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+    return func.coalesce(latest == PaymentVerdict.FRAUD, false())
 
 
 class Truth(StrEnum):

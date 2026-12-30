@@ -1,7 +1,8 @@
 """What is usual for a customer: whom they pay, and how much.
 
 Payments from the last 24 hours are never part of it. Otherwise a thief could make a large payment
-look usual with a few smaller ones first.
+look usual with a few smaller ones first. Nor are payments that were marked as fraud, or one theft
+would make the next one look usual. That is the only way in which a verdict affects later payments.
 """
 
 from datetime import timedelta
@@ -12,6 +13,7 @@ from sqlalchemy.orm import aliased
 
 from app.models import Case, Transfer
 from app.models.enums import CaseStatus
+from app.services.verdicts import marked_as_fraud
 
 HISTORY = timedelta(days=90)
 # The latest ones. Plenty for a person, and it keeps decisions fast for a business that pays out
@@ -28,6 +30,7 @@ def is_known_payee(payer: Any, payee: Any, day_ago: Any) -> ColumnElement[bool]:
     return exists().where(
         earlier.payer_ref == payer,
         earlier.payee_ref == payee,
+        ~marked_as_fraud(earlier.decision_id),
         or_(earlier.moved_at <= day_ago, approved),
     )
 
@@ -55,9 +58,13 @@ def sent_to_new_payees(payer: Any, day_ago: Any) -> ScalarSelect[Any]:
 
 
 def usual_payments(payer: Any, history_start: Any, day_ago: Any) -> Subquery:
-    """How many there are, and the largest one, which is empty if there are none."""
+    """How many there are, and the largest one, which is empty if there are none.
+
+    Marking fraud must only make later payments look more unusual, never less. So the number
+    includes fraud, and if all of them were fraud, the largest of those counts.
+    """
     earlier = (
-        select(Transfer.amount_paise)
+        select(Transfer.decision_id, Transfer.amount_paise)
         .where(
             Transfer.payer_ref == payer,
             Transfer.moved_at > history_start,
@@ -65,8 +72,23 @@ def usual_payments(payer: Any, history_start: Any, day_ago: Any) -> Subquery:
         )
         .order_by(Transfer.moved_at.desc())
         .limit(MOST_COMPARED)
+        .cte("earlier")
+    )
+    # The offset changes nothing, but makes PostgreSQL sort before it looks up verdicts. It then
+    # stops at the first payment that isn't fraud, instead of looking up every one.
+    by_amount = select(earlier).order_by(earlier.c.amount_paise.desc()).offset(0).subquery()
+    largest = (
+        select(by_amount.c.amount_paise)
+        .where(~marked_as_fraud(by_amount.c.decision_id))
+        .order_by(by_amount.c.amount_paise.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+    return (
+        select(
+            func.count().label("payments"),
+            func.coalesce(largest, func.max(earlier.c.amount_paise)).label("largest"),
+        )
+        .select_from(earlier)
         .subquery()
     )
-    return select(
-        func.count().label("payments"), func.max(earlier.c.amount_paise).label("largest")
-    ).subquery()

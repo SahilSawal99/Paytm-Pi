@@ -1,5 +1,6 @@
 """Whether payments turned out to be fraud. This measures decisions and changes none of them:
-no case is closed, no account is marked, and no later payment is treated differently."""
+no case is closed and no account is marked. Only one thing is different for later payments: fraud
+doesn't count as usual for the customer. See usual_payments.py."""
 
 from uuid import UUID
 

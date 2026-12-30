@@ -189,17 +189,67 @@ async def test_a_payee_is_known_once_staff_approve_a_payment_to_them(
     assert await send(app, client, customer, "someone", 9_000) == "allow"
 
 
-async def test_verdicts_change_no_later_decision(
+async def test_one_theft_does_not_make_the_next_look_usual(
     app: FastAPI, client: AsyncClient, analyst: AsyncClient
 ) -> None:
-    """They only measure. Otherwise a thief with the phone could vouch for their own payment."""
+    # Nothing stopped this one, because the customer had no history yet.
+    customer = await customer_who_paid(app, client, 19_000, payee="thief", days=2)
+    async with AsyncSession(app.state.engine) as session:
+        theft = str(
+            await session.scalar(select(Transfer.decision_id).where(Transfer.payer_ref == customer))
+        )
+    for rupees in USUAL:
+        await move_back(app, await pay(client, customer, LANDLORD, rupees * RUPEE), days=30)
+
+    async def next_theft() -> tuple[Any, ...]:
+        """₹1 is too little to be stopped, but shows what the rules see."""
+        return await usual_facts(app, await pay(client, customer, "thief", 1 * RUPEE))
+
+    # Until someone reports it, the thief is a known payee, and ₹19,000 was the largest payment.
+    assert await next_theft() == (0, 0, 0, 6)
+    assert (await report(client, theft, "fraud")).status_code == 200
+    # Both small payments now went to a new payee. The number of payments stays the same.
+    assert await next_theft() == (1, 2 * RUPEE, 0, 6)
+    # The latest verdict counts.
+    assert (await mark(analyst, theft, "genuine")).status_code == 201
+    assert await next_theft() == (0, 0, 0, 6)
+    assert (await mark(analyst, theft, "fraud")).status_code == 201
+    assert await send(app, client, customer, "thief", 15_000) == "hold"
+
+
+async def test_a_payee_is_new_again_if_an_approved_payment_was_fraud(
+    app: FastAPI, client: AsyncClient, analyst: AsyncClient
+) -> None:
     customer = await customer_who_paid(app, client, *USUAL)
-    first = await pay(client, customer, "stranger", 5_000 * RUPEE)
-    before = await usual_facts(app, await pay(client, customer, LANDLORD, 100))
+    held = await pay(client, customer, "thief", 15_000 * RUPEE)
+    case = (await analyst.get(f"/api/transactions/{held}")).json()["case"]
+    assert (await analyst.post(f"/api/cases/{case['id']}/approve")).status_code == 200
+    assert (await report(client, held, "fraud")).status_code == 200
+    assert await send(app, client, customer, "thief", 1) == "hold"  # ₹15,001 in all
+
+
+async def test_marking_every_payment_as_fraud_makes_nothing_look_usual(
+    app: FastAPI, client: AsyncClient
+) -> None:
+    """With nothing left to compare with, the rule would let everything through."""
+    customer = new_account()
+    for paise in (100, 300, 200):
+        decision_id = await pay(client, customer, "thief", paise)
+        await move_back(app, decision_id, days=2)
+        assert (await report(client, decision_id, "fraud")).status_code == 200
+    found = await usual_facts(app, await pay(client, customer, "stranger", 600))
+    assert found == (1, 600, 2, 3)
+
+
+async def test_a_genuine_verdict_does_not_vouch_for_a_new_payee(
+    app: FastAPI, client: AsyncClient, analyst: AsyncClient
+) -> None:
+    """Otherwise a thief with the customer's phone could do it. Only approving a case does."""
+    customer = new_account()
+    first = await pay(client, customer, "stranger", 1_000)
     assert (await report(client, first, "genuine")).status_code == 200
-    assert await usual_facts(app, await pay(client, customer, LANDLORD, 100)) == before
-    assert (await mark(analyst, first, "fraud")).status_code == 201
-    assert await usual_facts(app, await pay(client, customer, LANDLORD, 100)) == before
+    assert (await mark(analyst, first, "genuine")).status_code == 201
+    assert await usual_facts(app, await pay(client, customer, "stranger", 500)) == (1, 1_500, 0, 0)
 
 
 async def test_payments_sent_at_once_cannot_slip_past(app: FastAPI, client: AsyncClient) -> None:
