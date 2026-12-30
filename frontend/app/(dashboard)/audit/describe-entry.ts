@@ -16,6 +16,7 @@ export function describeEntry({ action, details, target_id }: AuditEntry): {
 } {
   const rule = { href: `/rules/${target_id}` };
   const caseLink = { href: `/cases/${target_id}` };
+  const transaction = { href: `/transactions/${target_id}` };
   const account = { href: accountPath(String(details.account_id)) };
   const payment = () =>
     `${formatPaise(Number(details.amount_paise))} from ${details.customer_id}`;
@@ -51,6 +52,10 @@ export function describeEntry({ action, details, target_id }: AuditEntry): {
       };
     case "account.cleared":
       return { text: `Cleared account ${details.account_id}`, ...account };
+    case "payment.marked_fraud":
+      return { text: `Marked as fraud: ${payment()}`, ...transaction };
+    case "payment.marked_genuine":
+      return { text: `Marked as genuine: ${payment()}`, ...transaction };
     default:
       return { text: action };
   }

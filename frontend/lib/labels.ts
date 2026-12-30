@@ -4,6 +4,7 @@ import type {
   EventType,
   Operator,
   Outcome,
+  PaymentVerdict,
   RuleCategory,
 } from "./types";
 
@@ -30,6 +31,11 @@ export const CASE_STATUSES: Record<CaseStatus, string> = {
 export const ACCOUNT_VERDICTS: Record<AccountVerdict, string> = {
   mule: "Confirmed mule",
   cleared: "Cleared",
+};
+
+export const PAYMENT_VERDICTS: Record<PaymentVerdict, string> = {
+  fraud: "Fraud",
+  genuine: "Genuine",
 };
 
 export const RULE_CATEGORIES: Record<RuleCategory, string> = {

@@ -7,6 +7,7 @@ export type CaseStatus = "open" | "approved" | "rejected";
 export type RuleCategory =
   "account_takeover" | "promo_abuse" | "transaction_fraud" | "mule_account";
 export type AccountVerdict = "mule" | "cleared";
+export type PaymentVerdict = "fraud" | "genuine";
 export type Operator = "lt" | "lte" | "gt" | "gte" | "eq" | "ne";
 export type Unit = "paise" | "hours" | "count" | "percent" | "yes_no";
 
@@ -36,6 +37,8 @@ export type TransactionSummary = {
   device_id: string;
   amount_paise: number | null;
   received_at: string;
+  /** Null when nobody has said whether it was fraud. */
+  verdict: PaymentVerdict | null;
 };
 
 export type TransactionDetail = TransactionSummary & {
@@ -55,6 +58,15 @@ export type TransactionDetail = TransactionSummary & {
   }[];
   facts: { name: string; label: string; unit: Unit; value: number }[];
   case: { id: string; status: CaseStatus } | null;
+  /** Newest first. */
+  reviews: {
+    verdict: PaymentVerdict;
+    source: "client" | "staff" | "case";
+    note: string | null;
+    /** Null when the client reported it. */
+    reviewed_by: string | null;
+    created_at: string;
+  }[];
 };
 
 export type CaseSummary = {

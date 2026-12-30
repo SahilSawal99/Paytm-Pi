@@ -4,7 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from app.api.dependencies import CurrentUser, SessionDep
-from app.models.enums import EventType, Outcome
+from app.models.enums import EventType, Outcome, PaymentVerdict
 from app.schemas.common import Page, PageParams, TimeRange
 from app.schemas.dashboard import PaymentReviewCreate, TransactionDetail, TransactionSummary
 from app.services import payment_reviews
@@ -22,12 +22,19 @@ async def list_transactions(
     page: Annotated[PageParams, Depends()],
     type: EventType | None = None,
     outcome: Outcome | None = None,
+    verdict: PaymentVerdict | None = None,
     customer: Annotated[str | None, Query(max_length=100, pattern=r"^[^\x00]*$")] = None,
     range: TimeRange = TimeRange.ALL,
 ) -> Page[TransactionSummary]:
     """Newest first. `customer` matches the start of the customer ID."""
     return await service.list_transactions(
-        session, page, type=type, outcome=outcome, customer=customer, time_range=range
+        session,
+        page,
+        type=type,
+        outcome=outcome,
+        verdict=verdict,
+        customer=customer,
+        time_range=range,
     )
 
 

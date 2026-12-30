@@ -351,3 +351,40 @@ async def test_verdicts_saved_together_are_all_kept(
     async with AsyncSession(app.state.engine) as session:
         query = select(func.count(PaymentReview.id)).where(PaymentReview.decision_id == decision_id)
         assert await session.scalar(query) == 3
+
+
+# --- The transactions list ---
+
+
+async def test_transactions_show_and_filter_by_the_latest_verdict(
+    client: AsyncClient, analyst: AsyncClient, customer: str
+) -> None:
+    async def found(**params: str) -> dict[str, str | None]:
+        response = await analyst.get("/api/transactions", params={"customer": customer} | params)
+        assert response.status_code == 200
+        body = response.json()
+        assert body["total"] == len(body["items"])
+        return {item["decision_id"]: item["verdict"] for item in body["items"]}
+
+    missed, fine, changed, unknown = [await send(client, customer) for _ in range(4)]
+    login = await send(client, customer, type="login", success=True)
+    held = await send(client, customer, amount_paise=HELD_AMOUNT)
+    await report(client, missed, "fraud")
+    await report(client, held, "fraud")
+    await mark(analyst, fine, "genuine")
+    await report(client, changed, "fraud")
+    await mark(analyst, changed, "genuine")
+
+    assert await found() == {
+        held: "fraud",
+        login: None,
+        unknown: None,
+        changed: "genuine",
+        fine: "genuine",
+        missed: "fraud",
+    }
+    assert set(await found(verdict="fraud")) == {held, missed}
+    assert set(await found(verdict="genuine")) == {changed, fine}
+    # Fraud that got through.
+    assert set(await found(verdict="fraud", outcome="allow")) == {missed}
+    assert await found(verdict="fraud", type="login") == {}

@@ -44,6 +44,7 @@ test("an analyst reviews a held payment from arrival to approval", async ({
   await page.getByRole("button", { name: "Approve", exact: true }).click();
   await page.getByRole("button", { name: "Approve payment" }).click();
   await expect(page.getByText(/Approved by e2e-analyst/)).toBeVisible();
+  await expect(page.getByText(/e2e-analyst\S+ approved its case/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Approve", exact: true })).toBeHidden();
   await expect(page.getByRole("button", { name: "Reject", exact: true })).toBeHidden();
 

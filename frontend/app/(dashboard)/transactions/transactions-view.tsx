@@ -3,7 +3,7 @@
 import { Search } from "lucide-react";
 import Link from "next/link";
 
-import { OutcomeBadge } from "@/components/badges";
+import { OutcomeBadge, VerdictBadge } from "@/components/badges";
 import { DateTime } from "@/components/date-time";
 import { FilterSelect } from "@/components/filter-select";
 import { PageHeader } from "@/components/page-header";
@@ -13,7 +13,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { TableCell, TableHead, TableRow } from "@/components/ui/table";
 import { formatPaise } from "@/lib/format";
-import { EVENT_TYPES, OUTCOMES, TIME_RANGES } from "@/lib/labels";
+import {
+  EVENT_TYPES,
+  OUTCOMES,
+  PAYMENT_VERDICTS,
+  TIME_RANGES,
+} from "@/lib/labels";
 import type { Page, TransactionSummary } from "@/lib/types";
 import { useApi } from "@/lib/use-api";
 import { useUrlFilters, withQuery } from "@/lib/use-url-filters";
@@ -25,6 +30,7 @@ export function TransactionsView() {
   const values = {
     type: filters.get("type"),
     outcome: filters.get("outcome"),
+    verdict: filters.get("verdict"),
     range: filters.get("range"),
     customer: filters.get("customer"),
   };
@@ -55,6 +61,13 @@ export function TransactionsView() {
           onChange={(outcome) => filters.update({ outcome })}
           options={OUTCOMES}
           all="All decisions"
+        />
+        <FilterSelect
+          label="Verdict"
+          value={values.verdict}
+          onChange={(verdict) => filters.update({ verdict })}
+          options={PAYMENT_VERDICTS}
+          all="Any or none"
         />
         <FilterSelect
           label="Time range"
@@ -117,6 +130,7 @@ export function TransactionsView() {
                 <TableHead>Customer</TableHead>
                 <TableHead className="text-right">Amount</TableHead>
                 <TableHead>Decision</TableHead>
+                <TableHead>Verdict</TableHead>
               </TableRow>
             }
             row={(item) => (
@@ -142,6 +156,9 @@ export function TransactionsView() {
                 </TableCell>
                 <TableCell>
                   <OutcomeBadge outcome={item.outcome} />
+                </TableCell>
+                <TableCell>
+                  {item.verdict ? <VerdictBadge verdict={item.verdict} /> : "–"}
                 </TableCell>
               </TableRow>
             )}

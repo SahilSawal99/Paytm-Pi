@@ -30,6 +30,8 @@ class TransactionSummary(BaseModel):
     device_id: str
     amount_paise: int | None
     received_at: datetime
+    # Empty when nobody has said whether it was fraud. Only payments can have one.
+    verdict: PaymentVerdict | None
 
 
 class Fact(BaseModel):
@@ -80,9 +82,7 @@ class TransactionDetail(TransactionSummary):
     reasons: list[DetailedReason]
     facts: list[Fact]
     case: CaseLink | None
-    # Empty when nobody has said whether the payment was fraud.
-    verdict: PaymentVerdict | None
-    # Newest first. The first one is the verdict above.
+    # Newest first. The first one is the verdict that counts.
     reviews: list[PaymentReviewResponse]
 
 

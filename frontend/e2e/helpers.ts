@@ -52,5 +52,18 @@ export async function sendPayment(
   return response.json();
 }
 
+/** Say how a payment turned out, as a payment system would. */
+export async function reportPayment(
+  request: APIRequestContext,
+  decision_id: string,
+  verdict: "fraud" | "genuine",
+): Promise<void> {
+  const response = await request.post(`${E2E_API_URL}/v1/reports`, {
+    headers: { "X-API-Key": E2E_API_KEY },
+    data: { decision_id, verdict },
+  });
+  expect(response.status()).toBe(200);
+}
+
 export const rowFor = (page: Page, text: string): Locator =>
   page.getByRole("row").filter({ hasText: text });

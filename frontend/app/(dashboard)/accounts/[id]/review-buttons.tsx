@@ -1,13 +1,5 @@
-"use client";
-
-import { useQueryClient } from "@tanstack/react-query";
-import { useId, useState } from "react";
-
-import { ConfirmDialog } from "@/components/confirm-dialog";
+import { ReviewDialog } from "@/components/review-dialog";
 import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-import { api } from "@/lib/api";
 import { accountPath } from "@/lib/format";
 import type { AccountVerdict } from "@/lib/types";
 
@@ -22,7 +14,7 @@ export function ReviewButtons({
     <div className="flex gap-3">
       {verdict !== "cleared" && (
         <ReviewDialog
-          id={id}
+          path={accountPath(id)}
           verdict="cleared"
           trigger={
             <Button size="lg" variant="outline">
@@ -36,7 +28,7 @@ export function ReviewButtons({
       )}
       {verdict !== "mule" && (
         <ReviewDialog
-          id={id}
+          path={accountPath(id)}
           verdict="mule"
           trigger={<Button size="lg">Mark as mule</Button>}
           title="Mark this account as a mule?"
@@ -45,47 +37,5 @@ export function ReviewButtons({
         />
       )}
     </div>
-  );
-}
-
-function ReviewDialog({
-  id,
-  verdict,
-  ...dialog
-}: {
-  id: string;
-  verdict: AccountVerdict;
-  trigger: React.ReactNode;
-  title: string;
-  description: string;
-  confirmLabel: string;
-}) {
-  const queryClient = useQueryClient();
-  const noteId = useId();
-  const [note, setNote] = useState("");
-
-  return (
-    <ConfirmDialog
-      {...dialog}
-      ready={note.trim() !== ""}
-      onConfirm={async () => {
-        await api(`${accountPath(id)}/review`, {
-          method: "POST",
-          body: { verdict, note },
-        });
-        setNote("");
-        await queryClient.invalidateQueries();
-      }}
-    >
-      <div className="space-y-2">
-        <Label htmlFor={noteId}>Why? This is kept with the review.</Label>
-        <Textarea
-          id={noteId}
-          value={note}
-          maxLength={2000}
-          onChange={(event) => setNote(event.target.value)}
-        />
-      </div>
-    </ConfirmDialog>
   );
 }

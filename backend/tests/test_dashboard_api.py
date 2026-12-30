@@ -154,7 +154,15 @@ async def test_unknown_ids_are_404(analyst: AsyncClient) -> None:
 
 @pytest.mark.parametrize(
     "query",
-    ["page=0", "page=x", "page_size=101", "type=refund", "outcome=maybe", "range=1y"],
+    [
+        "page=0",
+        "page=x",
+        "page_size=101",
+        "type=refund",
+        "outcome=maybe",
+        "verdict=maybe",
+        "range=1y",
+    ],
 )
 async def test_invalid_filters_are_rejected(analyst: AsyncClient, query: str) -> None:
     assert (await analyst.get(f"/api/transactions?{query}")).status_code == 422

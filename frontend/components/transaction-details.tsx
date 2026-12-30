@@ -1,6 +1,6 @@
 import Link from "next/link";
 
-import { OutcomeBadge } from "@/components/badges";
+import { OutcomeBadge, VerdictBadge } from "@/components/badges";
 import { DateTime } from "@/components/date-time";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { accountPath, formatPaise, formatValue } from "@/lib/format";
@@ -54,6 +54,8 @@ export function TransactionDetails({
         </CardContent>
       </Card>
 
+      {transaction.type === "payment" && <Verdicts transaction={transaction} />}
+
       <Card>
         <CardHeader>
           <CardTitle>
@@ -105,6 +107,51 @@ export function TransactionDetails({
         </CardContent>
       </Card>
     </div>
+  );
+}
+
+function Verdicts({ transaction }: { transaction: TransactionDetail }) {
+  return (
+    <Card className="lg:col-span-2">
+      <CardHeader>
+        <CardTitle>
+          <h2>Was it fraud?</h2>
+        </CardTitle>
+      </CardHeader>
+      <CardContent>
+        {transaction.reviews.length === 0 ? (
+          <p className="text-muted-foreground">
+            {transaction.case?.status === "open"
+              ? "Nobody has said yet. Approving its case records it as genuine, and rejecting it as fraud."
+              : "Nobody has said yet. Mark the payment once you know."}
+          </p>
+        ) : (
+          <ul className="space-y-3">
+            {transaction.reviews.map((review) => (
+              <li
+                key={`${review.created_at} ${review.source}`}
+                className="rounded-lg bg-muted p-3 text-sm"
+              >
+                <VerdictBadge verdict={review.verdict} />
+                {review.note && (
+                  <p className="mt-1 break-words whitespace-pre-wrap">
+                    {review.note}
+                  </p>
+                )}
+                <p className="mt-1 text-muted-foreground">
+                  {review.source === "client"
+                    ? "Reported by the client"
+                    : review.source === "case"
+                      ? `${review.reviewed_by} ${review.verdict === "fraud" ? "rejected" : "approved"} its case`
+                      : review.reviewed_by}
+                  , <DateTime value={review.created_at} />
+                </p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 

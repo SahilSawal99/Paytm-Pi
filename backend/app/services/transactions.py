@@ -1,10 +1,11 @@
 from uuid import UUID
 
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Case, Customer, Decision, Device, Event, PaymentReview, User
-from app.models.enums import EventType, Outcome
+from app.models.enums import EventType, Outcome, PaymentVerdict
 from app.rules.fields import RULE_FIELDS
 from app.schemas.common import Page, PageParams, TimeRange
 from app.schemas.dashboard import (
@@ -14,6 +15,14 @@ from app.schemas.dashboard import (
     PaymentReviewResponse,
     TransactionDetail,
     TransactionSummary,
+)
+
+# The verdict that counts for each payment that has one.
+LATEST_VERDICTS = (
+    select(PaymentReview.decision_id, PaymentReview.verdict)
+    .ext(distinct_on(PaymentReview.decision_id))
+    .order_by(PaymentReview.decision_id, PaymentReview.id.desc())
+    .subquery()
 )
 
 
@@ -27,11 +36,20 @@ async def list_transactions(
     *,
     type: EventType | None,
     outcome: Outcome | None,
+    verdict: PaymentVerdict | None,
     customer: str | None,
     time_range: TimeRange,
 ) -> Page[TransactionSummary]:
+    # Looked up row by row, so the first pages need only a few lookups.
+    latest_verdict = (
+        select(PaymentReview.verdict)
+        .where(PaymentReview.decision_id == Decision.id)
+        .order_by(PaymentReview.id.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
     query = (
-        select(Decision, Event, Customer.external_ref, Device.external_ref)
+        select(Decision, Event, Customer.external_ref, Device.external_ref, latest_verdict)
         .join(Event, Event.id == Decision.event_id)
         .join(Customer, Customer.id == Event.customer_id)
         .join(Device, Device.id == Event.device_id)
@@ -40,6 +58,12 @@ async def list_transactions(
         query = query.where(Event.type == type)
     if outcome:
         query = query.where(Decision.outcome == outcome)
+    if verdict:
+        query = query.where(
+            Decision.id.in_(
+                select(LATEST_VERDICTS.c.decision_id).where(LATEST_VERDICTS.c.verdict == verdict)
+            )
+        )
     if customer:
         query = query.where(Customer.external_ref.startswith(customer, autoescape=True))
     if time_range.length:
@@ -61,8 +85,9 @@ async def list_transactions(
                 device_id=device_ref,
                 amount_paise=event.amount_paise,
                 received_at=event.received_at,
+                verdict=current,
             )
-            for decision, event, customer_ref, device_ref in rows
+            for decision, event, customer_ref, device_ref, current in rows
         ],
         total=total or 0,
         page=page.page,
