@@ -103,6 +103,43 @@ test("changing what a rule checks drops facts it can't use", async ({
   await expect(page.getByText("Payment amount")).toBeHidden();
 });
 
+test("a yes or no fact is compared with yes or no", async ({
+  page,
+  request,
+}) => {
+  const rupees = 6_151; // used by no other test
+  const name = `Yes or no ${newCustomer()}`;
+  await signInAs(page, "admin");
+  await page.goto("/rules/new");
+  await page.getByLabel("Name").fill(name);
+  await page.getByLabel("Comparison").selectOption("eq");
+  await page.getByLabel("Value").fill(String(rupees));
+  await page.getByRole("button", { name: "Add condition" }).click();
+  const second = page.getByRole("group", { name: "Condition 2" });
+  await second.getByLabel("Value").fill("5");
+  await second.getByLabel("Fact").selectOption("confirmed_mule");
+  await expect(second.getByLabel("Comparison")).toBeHidden();
+  await expect(second.getByLabel("Value")).toHaveValue("1");
+
+  // A number typed for one kind of fact is never kept for another.
+  await second.getByLabel("Fact").selectOption("passed_on_percent_24h");
+  await expect(second.getByLabel("Value")).toHaveValue("");
+  await expect(second.getByLabel("Comparison")).toHaveValue("gte");
+  await second.getByLabel("Fact").selectOption("confirmed_mule");
+  await second.getByLabel("Value").selectOption("No");
+  await page.getByRole("button", { name: "Save rule" }).click();
+
+  await expect(page).toHaveURL("/rules");
+  await expect(rowFor(page, name)).toContainText(
+    "Payer or payee is a confirmed mule: No",
+  );
+  const { outcome } = await sendPayment(request, newCustomer(), rupees);
+  expect(outcome).toBe("challenge");
+
+  await page.getByRole("link", { name }).click();
+  await expect(second.getByLabel("Value")).toHaveValue("0");
+});
+
 test("an analyst can read rules but not change them", async ({ page }) => {
   await signInAs(page, "analyst");
   await expect(page.getByRole("link", { name: "Audit log" })).toBeHidden();

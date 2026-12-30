@@ -31,7 +31,8 @@ npm ci
 ```
 
 The seed step adds one admin, one analyst, an API key, five rules and 200 made-up customers.
-It is safe to run again.
+It is safe to run again. After getting a newer version of the code, run it again to update
+the packages and the database.
 
 ## Start
 
@@ -88,6 +89,8 @@ and how staff judged the matching payments they have reviewed. Nothing live chan
 
 To watch a rule on new traffic first, save it switched off and test it again later. Every
 decision stores the facts the rules saw, so the result is what the rule would have decided.
+Events from before RiskShield recorded a fact are left out of tests that use it, and the
+result says how many.
 
 Each test compares one rule with the decisions made at the time. It can't show how
 customers or fraudsters would have reacted.
@@ -126,6 +129,17 @@ Full API docs are at <http://127.0.0.1:8000/docs>.
 
 If several rules match, the strongest wins: block, hold, challenge, allow. Held and
 blocked payments open a case.
+
+## Money through an account
+
+A mule account takes in stolen money and quickly passes it on. For each payment, rules can
+check how many people paid this customer in the last 24 hours, how much they received, and
+what share of it they have passed on, including this payment.
+
+- The same ID is the same account, whether it is a `customer_id` or a `payee_id`.
+- Allowed and challenged payments count as money moved. Held and blocked ones count only
+  once staff approve their case, from that moment.
+- RiskShield sees only the payments sent to it, so cash and other banks are invisible.
 
 ## Good to know
 

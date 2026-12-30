@@ -102,6 +102,9 @@ def test_reason_describes_only_what_matched() -> None:
         {"all": [condition(value=-1)]},
         {"all": [condition(value=2.5)]},
         {"all": [condition("device_age_hours", value=float("nan"))]},
+        {"all": [condition("confirmed_mule", "gte", 1)]},
+        {"all": [condition("confirmed_mule", "eq", 2)]},
+        {"all": [condition("confirmed_mule", "eq", 0.5)]},
         {"all": [{"all": [condition()]}]},
     ],
 )

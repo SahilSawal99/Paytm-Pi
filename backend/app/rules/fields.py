@@ -15,19 +15,29 @@ class FieldName(StrEnum):
     PAYMENTS_10M = "payments_10m"
     FAILED_LOGINS_30M = "failed_logins_30m"
     ACCOUNTS_ON_DEVICE_24H = "accounts_on_device_24h"
+    SENDERS_24H = "senders_24h"
+    RECEIVED_24H_PAISE = "received_24h_paise"
+    PASSED_ON_PERCENT_24H = "passed_on_percent_24h"
+    PAYER_CLEARED = "payer_cleared"
+    CONFIRMED_MULE = "confirmed_mule"
 
 
+# Yes or no facts are 1 or 0.
+Unit = Literal["paise", "hours", "count", "percent", "yes_no"]
 Number = int | float
-# amount_paise is present for payments only. Every other fact is always present.
+# Holds every fact available for the event's type, and no others.
 Facts = dict[FieldName, Number]
 
 
 @dataclass(frozen=True)
 class RuleField:
     label: str
-    unit: Literal["paise", "hours", "count"]
+    unit: Unit
     describe: Callable[[Number], str]
     event_types: frozenset[EventType] = frozenset(EventType)
+
+
+PAYMENTS_ONLY = frozenset({EventType.PAYMENT})
 
 
 def _describe_device_age(hours: Number) -> str:
@@ -47,7 +57,7 @@ RULE_FIELDS: dict[FieldName, RuleField] = {
         label="Payment amount",
         unit="paise",
         describe=lambda value: f"amount {format_rupees(int(value))}",
-        event_types=frozenset({EventType.PAYMENT}),
+        event_types=PAYMENTS_ONLY,
     ),
     FieldName.DEVICE_AGE_HOURS: RuleField(
         label="Device age for this customer",
@@ -68,5 +78,39 @@ RULE_FIELDS: dict[FieldName, RuleField] = {
         label="Accounts on this device in the last 24 hours",
         unit="count",
         describe=lambda value: f"{_plural(value, 'account')} on this device in 24 hours",
+    ),
+    FieldName.SENDERS_24H: RuleField(
+        label="People who paid this customer in the last 24 hours",
+        unit="count",
+        describe=lambda value: (
+            f"paid by {value} {'person' if value == 1 else 'people'} in 24 hours"
+        ),
+        event_types=PAYMENTS_ONLY,
+    ),
+    FieldName.RECEIVED_24H_PAISE: RuleField(
+        label="Money this customer received in the last 24 hours",
+        unit="paise",
+        describe=lambda value: f"received {format_rupees(int(value))} in 24 hours",
+        event_types=PAYMENTS_ONLY,
+    ),
+    FieldName.PASSED_ON_PERCENT_24H: RuleField(
+        label="Share of received money passed on in the last 24 hours",
+        unit="percent",
+        describe=lambda value: f"passed on {value:g}% of money received in 24 hours",
+        event_types=PAYMENTS_ONLY,
+    ),
+    FieldName.PAYER_CLEARED: RuleField(
+        label="Customer cleared by staff",
+        unit="yes_no",
+        describe=lambda value: "cleared by staff" if value else "not cleared by staff",
+        event_types=PAYMENTS_ONLY,
+    ),
+    FieldName.CONFIRMED_MULE: RuleField(
+        label="Payer or payee is a confirmed mule",
+        unit="yes_no",
+        describe=lambda value: (
+            "payer or payee is a confirmed mule" if value else "no confirmed mule involved"
+        ),
+        event_types=PAYMENTS_ONLY,
     ),
 }

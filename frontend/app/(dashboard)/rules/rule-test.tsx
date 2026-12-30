@@ -130,6 +130,15 @@ function Result({
   result: RuleTestResult;
   isPayment: boolean;
 }) {
+  if (result.checked === 0 && result.skipped > 0) {
+    return (
+      <p className="text-muted-foreground">
+        Every event of this type in this period is from before RiskShield
+        recorded the facts this rule uses, so there&apos;s nothing to test on
+        yet. Events left out: {formatNumber(result.skipped)}.
+      </p>
+    );
+  }
   if (result.checked === 0) {
     return (
       <p className="text-muted-foreground">
@@ -165,6 +174,14 @@ function Result({
           />
         )}
       </dl>
+
+      {result.skipped > 0 && (
+        <p className="text-sm text-muted-foreground">
+          Left out: {formatNumber(result.skipped)} older{" "}
+          {result.skipped === 1 ? "event" : "events"}, from before RiskShield
+          recorded the facts this rule uses.
+        </p>
+      )}
 
       {result.changes.length === 0 ? (
         <p className="text-muted-foreground">

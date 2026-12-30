@@ -1,13 +1,13 @@
 """What the dashboard pages read and send."""
 
 from datetime import datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from app.models.enums import CaseStatus, EventType, Outcome
-from app.rules.fields import FieldName
+from app.rules.fields import FieldName, Unit
 
 
 class OverviewResponse(BaseModel):
@@ -34,7 +34,7 @@ class TransactionSummary(BaseModel):
 class Fact(BaseModel):
     name: FieldName
     label: str
-    unit: Literal["paise", "hours", "count"]
+    unit: Unit
     value: float | int
 
 

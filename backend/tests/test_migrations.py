@@ -1,5 +1,12 @@
+import asyncio
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import text
+
 from alembic import command
 from app.core.config import Settings
+from app.core.database import create_engine
 from tests.conftest import alembic_config
 from tests.databases import recreate_database
 
@@ -12,3 +19,68 @@ def test_migrations_match_models_and_are_reversible(settings: Settings) -> None:
     command.check(config)  # raises if a model change has no migration
     command.downgrade(config, "base")
     command.upgrade(config, "head")
+
+
+# Each payment's payee says what it is. cust_1 pays them all.
+PAYMENTS_BEFORE_TRANSFERS = """
+WITH people AS (
+    INSERT INTO users (email, password_hash, role) VALUES ('a@example.com', 'x', 'admin')
+    RETURNING id
+), key AS (
+    INSERT INTO api_keys (name, key_hash) VALUES ('k', repeat('a', 64)) RETURNING id
+), customer AS (
+    INSERT INTO customers (external_ref) VALUES ('cust_1') RETURNING id
+), device AS (
+    INSERT INTO devices (external_ref) VALUES ('dev_1') RETURNING id
+), wanted (payee, outcome, case_status) AS (
+    VALUES ('allowed', 'allow', NULL), ('challenged', 'challenge', NULL),
+           ('approved', 'hold', 'approved'), ('unblocked', 'block', 'approved'),
+           ('open', 'hold', 'open'), ('rejected', 'hold', 'rejected'), ('cust_1', 'allow', NULL)
+), saved AS (
+    INSERT INTO events (api_key_id, idempotency_key, request_hash, type, customer_id, device_id,
+                        amount_paise, payee_ref, occurred_at, received_at)
+    SELECT key.id, payee, repeat('b', 64), 'payment', customer.id, device.id, 500, payee,
+           '2026-01-01Z', '2026-01-01Z'
+    FROM wanted, key, customer, device
+    RETURNING id, payee_ref
+), decided AS (
+    INSERT INTO decisions (event_id, outcome, reasons, facts, latency_ms)
+    SELECT saved.id, outcome, '[]', '{}', 1 FROM saved JOIN wanted ON payee = payee_ref
+    RETURNING id, event_id
+)
+INSERT INTO cases (decision_id, status, resolved_by, resolved_at)
+SELECT decided.id, case_status,
+       CASE WHEN case_status <> 'open' THEN people.id END,
+       CASE WHEN case_status <> 'open' THEN timestamptz '2026-01-02Z' END
+FROM decided JOIN saved ON saved.id = event_id JOIN wanted ON payee = payee_ref, people
+WHERE case_status IS NOT NULL
+"""
+
+
+def test_earlier_payments_become_transfers(settings: Settings) -> None:
+    own = settings.model_copy(update={"postgres_db": "riskshield_test_backfill"})
+    recreate_database(own)
+    config = alembic_config(own)
+
+    async def run(sql: str) -> list[Any]:
+        engine = create_engine(own.database_url)
+        async with engine.begin() as connection:
+            result = await connection.execute(text(sql))
+            rows = list(result) if result.returns_rows else []
+        await engine.dispose()
+        return rows
+
+    command.upgrade(config, "1b287ffa0acf")
+    asyncio.run(run(PAYMENTS_BEFORE_TRANSFERS))
+    command.upgrade(config, "head")
+
+    received, approved = datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 1, 2, tzinfo=UTC)
+    rows = asyncio.run(
+        run("SELECT payee_ref, payer_ref, amount_paise, moved_at FROM transfers ORDER BY 1")
+    )
+    assert [tuple(row) for row in rows] == [
+        ("allowed", "cust_1", 500, received),
+        ("approved", "cust_1", 500, approved),
+        ("challenged", "cust_1", 500, received),
+        ("unblocked", "cust_1", 500, approved),
+    ]

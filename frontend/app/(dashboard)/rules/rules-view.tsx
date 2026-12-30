@@ -143,7 +143,8 @@ function ConditionSummary({
           const field = fields.find(({ name }) => name === condition.field);
           return (
             <li key={index}>
-              {field?.label ?? condition.field}: {OPERATORS[condition.op]}{" "}
+              {field?.label ?? condition.field}:{" "}
+              {field?.unit !== "yes_no" && `${OPERATORS[condition.op]} `}
               {formatValue(condition.value, field?.unit ?? "count")}
             </li>
           );

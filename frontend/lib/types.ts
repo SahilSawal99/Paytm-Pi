@@ -7,7 +7,7 @@ export type CaseStatus = "open" | "approved" | "rejected";
 export type RuleCategory =
   "account_takeover" | "promo_abuse" | "transaction_fraud";
 export type Operator = "lt" | "lte" | "gt" | "gte" | "eq" | "ne";
-export type Unit = "paise" | "hours" | "count";
+export type Unit = "paise" | "hours" | "count" | "percent" | "yes_no";
 
 export type CurrentUser = { id: string; email: string; role: Role };
 
@@ -123,6 +123,8 @@ export type RuleLogic = {
 
 export type RuleTestResult = {
   checked: number;
+  /** Older events, from before the facts this rule uses were recorded. */
+  skipped: number;
   matched: number;
   changed: number;
   case_change: number;

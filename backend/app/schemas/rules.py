@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 
 from app.models.enums import EventType, Outcome, RuleCategory
 from app.rules.conditions import ConditionGroup, Operator
-from app.rules.fields import RULE_FIELDS, FieldName
+from app.rules.fields import RULE_FIELDS, FieldName, Unit
 from app.schemas.common import TimeRange
 
 
@@ -81,6 +81,8 @@ class RuleTestResponse(BaseModel):
     """What a rule would have done, compared with the decisions made at the time."""
 
     checked: int
+    # Older events that were decided before the facts this rule uses existed.
+    skipped: int
     matched: int
     changed: int
     # Payments that would have been held or blocked, minus those that were.
@@ -110,7 +112,7 @@ class RuleResponse(BaseModel):
 class RuleFieldResponse(BaseModel):
     name: FieldName
     label: str
-    unit: Literal["paise", "hours", "count"]
+    unit: Unit
     event_types: list[EventType]
 
 

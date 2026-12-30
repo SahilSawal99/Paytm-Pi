@@ -1,0 +1,111 @@
+from datetime import timedelta
+from typing import Any
+
+from sqlalchemy import Select, func, literal, or_, select, true
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import AccountReview, Case, Customer, Decision, Event, Transfer
+from app.models.enums import AccountVerdict, Outcome
+from app.rules.fields import Facts, FieldName
+
+WINDOW = timedelta(hours=24)
+
+# A challenge is counted as passed, because clients don't report how it ended.
+MONEY_MOVES = {Outcome.ALLOW, Outcome.CHALLENGE}
+
+
+async def account_facts(session: AsyncSession, event: Event, payer_ref: str) -> Facts:
+    """How money has flowed through the payer's account, and what staff decided about it."""
+    since = event.received_at - WINDOW
+    # Grouped by sender first, which is much faster than count(DISTINCT) for a busy shop.
+    senders = (
+        select(func.sum(Transfer.amount_paise).label("amount"))
+        .where(Transfer.payee_ref == payer_ref, Transfer.moved_at > since)
+        .group_by(Transfer.payer_ref)
+        .subquery()
+    )
+    received = (
+        select(
+            func.count().label("senders"),
+            func.coalesce(func.sum(senders.c.amount), 0).label("amount"),
+        )
+        .select_from(senders)
+        .subquery()
+    )
+    sent = (
+        select(func.coalesce(func.sum(Transfer.amount_paise), 0).label("amount"))
+        .where(Transfer.payer_ref == payer_ref, Transfer.moved_at > since)
+        .subquery()
+    )
+    row = (
+        await session.execute(
+            select(
+                received.c.senders,
+                received.c.amount.label("received"),
+                sent.c.amount.label("sent"),
+                current_verdict(payer_ref).scalar_subquery().label("payer"),
+                current_verdict(event.payee_ref).scalar_subquery().label("payee"),
+            ).select_from(received.join(sent, true()))
+        )
+    ).one()
+
+    received_paise = int(row.received)
+    sent_paise = int(row.sent)
+    if event.payee_ref != payer_ref:
+        sent_paise += event.amount_paise or 0
+    return {
+        FieldName.SENDERS_24H: row.senders,
+        FieldName.RECEIVED_24H_PAISE: received_paise,
+        FieldName.PASSED_ON_PERCENT_24H: percent(sent_paise, received_paise),
+        FieldName.PAYER_CLEARED: int(row.payer == AccountVerdict.CLEARED),
+        FieldName.CONFIRMED_MULE: int(AccountVerdict.MULE in (row.payer, row.payee)),
+    }
+
+
+def percent(part: int, whole: int) -> float:
+    """To one decimal, rounded down so 79.99% never reaches an 80% limit. 0 of nothing is 0."""
+    return part * 1000 // whole / 10 if whole else 0
+
+
+def current_verdict(account_ref: Any) -> Select[tuple[str | None]]:
+    """The latest verdict. An expired one means no verdict, not the one before it."""
+    latest = (
+        select(AccountReview.verdict, AccountReview.expires_at)
+        .where(AccountReview.account_ref == account_ref)
+        .order_by(AccountReview.created_at.desc(), AccountReview.id.desc())
+        .limit(1)
+        .subquery()
+    )
+    return select(latest.c.verdict).where(
+        or_(latest.c.expires_at.is_(None), latest.c.expires_at > func.now())
+    )
+
+
+async def record_transfer(session: AsyncSession, decision: Decision, event: Event) -> None:
+    """Note that an allowed or challenged payment moved money."""
+    if Outcome(decision.outcome) in MONEY_MOVES:
+        await _save_transfer(session, decision, event.received_at)
+
+
+async def record_approved_transfer(session: AsyncSession, case: Case) -> None:
+    """Note that a held or blocked payment went ahead after staff approved it."""
+    decision = await session.get_one(Decision, case.decision_id)
+    await _save_transfer(session, decision, case.resolved_at)
+
+
+async def _save_transfer(session: AsyncSession, decision: Decision, moved_at: Any) -> None:
+    columns = ["decision_id", "payer_ref", "payee_ref", "amount_paise", "moved_at"]
+    payment = (
+        select(
+            literal(decision.id),
+            Customer.external_ref,
+            Event.payee_ref,
+            Event.amount_paise,
+            literal(moved_at),
+        )
+        .join(Customer, Customer.id == Event.customer_id)
+        # Paying yourself moves nothing.
+        .where(Event.id == decision.event_id, Event.payee_ref != Customer.external_ref)
+    )
+    await session.execute(insert(Transfer).from_select(columns, payment))

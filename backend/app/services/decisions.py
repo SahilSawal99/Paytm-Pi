@@ -13,6 +13,7 @@ from app.rules.counters import Counters
 from app.rules.engine import evaluate
 from app.rules.fields import Facts, FieldName
 from app.schemas.decisions import DecisionRequest, LoginEvent, PaymentEvent, PromoEvent
+from app.services.accounts import account_facts, record_transfer
 
 NEEDS_REVIEW = {Outcome.HOLD, Outcome.BLOCK}
 
@@ -71,6 +72,7 @@ async def decide(
     }
     if event.amount_paise is not None:
         facts[FieldName.AMOUNT_PAISE] = event.amount_paise
+        facts |= await account_facts(session, event, request.customer_id)
 
     rules = await session.scalars(
         select(Rule).where(Rule.enabled, Rule.event_type == event.type).order_by(Rule.name)
@@ -88,6 +90,8 @@ async def decide(
     await session.flush()
     if event.type == EventType.PAYMENT and outcome in NEEDS_REVIEW:
         session.add(Case(decision_id=decision.id))
+    elif event.type == EventType.PAYMENT:
+        await record_transfer(session, decision, event)
     await session.commit()
     return decision
 

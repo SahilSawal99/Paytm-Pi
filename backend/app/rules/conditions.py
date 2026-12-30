@@ -42,9 +42,12 @@ class Condition(BaseModel):
     value: Annotated[StrictInt | StrictFloat, Field(ge=0, le=10**15, allow_inf_nan=False)]
 
     @model_validator(mode="after")
-    def whole_numbers_where_needed(self) -> Self:
-        if RULE_FIELDS[self.field].unit != "hours" and not isinstance(self.value, int):
+    def value_suits_the_field(self) -> Self:
+        unit = RULE_FIELDS[self.field].unit
+        if unit not in ("hours", "percent") and not isinstance(self.value, int):
             raise ValueError(f"{self.field} must be compared with a whole number")
+        if unit == "yes_no" and (self.op != Operator.EQ or self.value not in (0, 1)):
+            raise ValueError(f"{self.field} can only be equal to 1 (yes) or 0 (no)")
         return self
 
     def matches(self, facts: Facts) -> bool:

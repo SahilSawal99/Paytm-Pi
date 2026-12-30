@@ -22,7 +22,7 @@ from sqlalchemy import (
     select,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, array
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -79,6 +79,7 @@ async def _replay(session: AsyncSession, rule: RuleTestRequest) -> RuleTestRespo
             Event.customer_id,
             Event.amount_paise,
             Case.status.label("case_status"),
+            _has_facts(rule.condition).label("usable"),
             matched.label("matched"),
             before.label("before"),
             after.label("after"),
@@ -89,12 +90,13 @@ async def _replay(session: AsyncSession, rule: RuleTestRequest) -> RuleTestRespo
     )
     if rule.range.length:
         query = query.where(Decision.created_at > func.now() - rule.range.length)
-    # Materialized, so each rule check runs once and both answers below agree.
+    # Materialized, so the rule is checked once per event in each query below.
     replay = query.cte("replay").prefix_with("MATERIALIZED")
 
     totals = (
         await session.execute(
             select(
+                replay.c.usable,
                 replay.c.before,
                 replay.c.after,
                 func.count().label("events"),
@@ -107,16 +109,18 @@ async def _replay(session: AsyncSession, rule: RuleTestRequest) -> RuleTestRespo
                 .filter(replay.c.matched, replay.c.case_status == CaseStatus.REJECTED)
                 .label("rejected"),
             )
-            .group_by(replay.c.before, replay.c.after)
+            .group_by(replay.c.usable, replay.c.before, replay.c.after)
             .order_by(replay.c.before, replay.c.after)
         )
     ).all()
+    skipped = sum(row.events for row in totals if not row.usable)
+    totals = [row for row in totals if row.usable]
 
     changed = replay.c.before != replay.c.after
     examples = await session.execute(
         select(replay, Customer.external_ref)
         .join(Customer, Customer.id == replay.c.customer_id)
-        .where(or_(replay.c.matched, changed))
+        .where(replay.c.usable, or_(replay.c.matched, changed))
         .order_by(changed.desc(), replay.c.created_at.desc(), replay.c.id.desc())
         .limit(EXAMPLES)
     )
@@ -124,6 +128,7 @@ async def _replay(session: AsyncSession, rule: RuleTestRequest) -> RuleTestRespo
     opens_case = STRENGTH[Outcome.HOLD]
     return RuleTestResponse(
         checked=sum(row.events for row in totals),
+        skipped=skipped,
         matched=sum(row.matched for row in totals),
         changed=sum(row.events for row in totals if row.before != row.after),
         case_change=sum(
@@ -167,6 +172,13 @@ def matches_sql(group: ConditionGroup) -> ColumnElement[bool]:
         for condition in group.conditions
     ]
     return and_(*checks) if group.all is not None else or_(*checks)
+
+
+def _has_facts(group: ConditionGroup) -> ColumnElement[bool]:
+    """Events from before a fact existed can't say what a rule using it would have done."""
+    names = sorted({condition.field.value for condition in group.conditions})
+    has_all: ColumnElement[bool] = Decision.facts.has_all(array(names))
+    return has_all
 
 
 def _strength(outcome: ColumnElement[str] | Any) -> ColumnElement[int]:

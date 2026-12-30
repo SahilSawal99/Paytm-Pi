@@ -53,11 +53,16 @@ const UNIT_HELP: Record<Unit, { suffix: string; error: string }> = {
   paise: { suffix: "rupees", error: "Enter an amount, such as 20000." },
   hours: { suffix: "hours", error: "Enter a number of hours, such as 24." },
   count: { suffix: "", error: "Enter a whole number, such as 5." },
+  percent: { suffix: "%", error: "Enter a percentage, such as 80." },
+  yes_no: { suffix: "", error: "Choose yes or no." },
 };
 
 function parseValue(text: string, unit: Unit): number | null {
   if (unit === "paise") return parseRupees(text);
-  const pattern = unit === "hours" ? /^\d{1,9}(\.\d{1,4})?$/ : /^\d{1,9}$/;
+  const pattern =
+    unit === "hours" || unit === "percent"
+      ? /^\d{1,9}(\.\d{1,4})?$/
+      : /^\d{1,9}$/;
   return pattern.test(text.trim()) ? Number(text) : null;
 }
 
@@ -167,6 +172,15 @@ export function RuleForm({
     );
   const available = fieldsFor(eventType);
 
+  /** A value typed for one unit means something else in another, so it's cleared. */
+  function changeField(index: number, from: string, to: string) {
+    const [before, after] = [unitOf(from), unitOf(to)];
+    if (before === after) return;
+    if (after === "yes_no") setValue(`conditions.${index}.op`, "eq");
+    else if (before === "yes_no") setValue(`conditions.${index}.op`, "gte");
+    setValue(`conditions.${index}.value`, after === "yes_no" ? "1" : "");
+  }
+
   /** Replace conditions the new event type doesn't have, such as an amount on a login. */
   function dropUnavailableFields(type: string) {
     const allowed = fieldsFor(type);
@@ -174,7 +188,7 @@ export function RuleForm({
       if (!allowed.some(({ name }) => name === condition.field)) {
         setValue(`conditions.${index}`, {
           field: allowed[0].name,
-          op: condition.op,
+          op: unitOf(condition.field) === "yes_no" ? "gte" : condition.op,
           value: "",
         });
       }
@@ -288,7 +302,8 @@ export function RuleForm({
               </Field>
 
               {conditions.fields.map((item, index) => {
-                const unit = unitOf(watched[index]?.field ?? item.field);
+                const field = watched[index]?.field ?? item.field;
+                const unit = unitOf(field);
                 const error = errors.conditions?.[index]?.value;
                 return (
                   <div
@@ -297,10 +312,14 @@ export function RuleForm({
                     aria-label={`Condition ${index + 1}`}
                     className="space-y-1"
                   >
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
                       <NativeSelect
                         aria-label="Fact"
-                        {...register(`conditions.${index}.field`)}
+                        className="min-w-0"
+                        {...register(`conditions.${index}.field`, {
+                          onChange: (event) =>
+                            changeField(index, field, event.target.value),
+                        })}
                       >
                         {available.map(({ name, label }) => (
                           <NativeSelectOption key={name} value={name}>
@@ -308,23 +327,40 @@ export function RuleForm({
                           </NativeSelectOption>
                         ))}
                       </NativeSelect>
-                      <NativeSelect
-                        aria-label="Comparison"
-                        {...register(`conditions.${index}.op`)}
-                      >
-                        {options.operators.map((operator: Operator) => (
-                          <NativeSelectOption key={operator} value={operator}>
-                            {OPERATORS[operator]}
-                          </NativeSelectOption>
-                        ))}
-                      </NativeSelect>
-                      <Input
-                        aria-label="Value"
-                        inputMode="decimal"
-                        aria-invalid={!!error}
-                        className="w-32"
-                        {...register(`conditions.${index}.value`)}
-                      />
+                      {unit === "yes_no" ? (
+                        <NativeSelect
+                          aria-label="Value"
+                          className="shrink-0"
+                          {...register(`conditions.${index}.value`)}
+                        >
+                          <NativeSelectOption value="1">Yes</NativeSelectOption>
+                          <NativeSelectOption value="0">No</NativeSelectOption>
+                        </NativeSelect>
+                      ) : (
+                        <>
+                          <NativeSelect
+                            aria-label="Comparison"
+                            className="shrink-0"
+                            {...register(`conditions.${index}.op`)}
+                          >
+                            {options.operators.map((operator: Operator) => (
+                              <NativeSelectOption
+                                key={operator}
+                                value={operator}
+                              >
+                                {OPERATORS[operator]}
+                              </NativeSelectOption>
+                            ))}
+                          </NativeSelect>
+                          <Input
+                            aria-label="Value"
+                            inputMode="decimal"
+                            aria-invalid={!!error}
+                            className="w-28 shrink-0"
+                            {...register(`conditions.${index}.value`)}
+                          />
+                        </>
+                      )}
                       <span className="text-sm text-muted-foreground">
                         {UNIT_HELP[unit].suffix}
                       </span>

@@ -159,6 +159,29 @@ async def test_only_the_chosen_type_and_period_are_checked(
     assert logins["case_change"] == 0
 
 
+async def test_events_from_before_a_fact_existed_are_left_out(
+    app: FastAPI, client: AsyncClient, analyst: AsyncClient, customer: str, amount: int
+) -> None:
+    old = await send(client, customer, amount_paise=amount)
+    new = await send(client, customer, amount_paise=amount)
+    of_amount = {"field": "amount_paise", "op": "eq", "value": amount}
+    not_a_mule = {"field": "confirmed_mule", "op": "eq", "value": 0}
+    body = draft(amount, condition={"all": [of_amount, not_a_mule]})
+    before = await run(analyst, body)
+
+    async with AsyncSession(app.state.engine) as session, session.begin():
+        decision = await session.get_one(Decision, old)
+        decision.facts = {k: v for k, v in decision.facts.items() if k != "confirmed_mule"}
+
+    after = await run(analyst, body)
+    assert (before["matched"], after["matched"]) == (2, 1)
+    assert after["skipped"] - before["skipped"] == 1
+    assert before["checked"] - after["checked"] == 1
+    assert [example["decision_id"] for example in after["examples"]] == [new]
+    # A rule that doesn't use the missing fact still counts the old event.
+    assert (await run(analyst, draft(amount)))["matched"] == 2
+
+
 async def test_testing_changes_nothing(
     app: FastAPI, client: AsyncClient, analyst: AsyncClient, customer: str, amount: int
 ) -> None:
@@ -193,6 +216,11 @@ async def test_sql_and_live_engine_agree(app: FastAPI, session: AsyncSession) ->
             "failed_logins_30m": rng.randint(0, 4),
             "accounts_on_device_24h": rng.randint(1, 5),
             "amount_paise": rng.choice([1, 2_000_000, 10**12, index]),
+            "senders_24h": rng.randint(0, 4),
+            "received_24h_paise": rng.choice([0, 2_500_000, 10**15]),
+            "passed_on_percent_24h": rng.choice([0, 79.9, 80, 80.0, 100.1]),
+            "payer_cleared": rng.randint(0, 1),
+            "confirmed_mule": rng.randint(0, 1),
         }
     await session.flush()
 
@@ -201,9 +229,9 @@ async def test_sql_and_live_engine_agree(app: FastAPI, session: AsyncSession) ->
         conditions = []
         for name in rng.choices(list(RULE_FIELDS), k=rng.randint(1, 4)):
             facts = rng.choice(decisions).facts
-            conditions.append(
-                {"field": name, "op": rng.choice(list(Operator)), "value": facts[name]}
-            )
+            yes_no = RULE_FIELDS[name].unit == "yes_no"
+            op = "eq" if yes_no else rng.choice(list(Operator))
+            conditions.append({"field": name, "op": op, "value": facts[name]})
         group = ConditionGroup.model_validate({rng.choice(["all", "any"]): conditions})
         ids = [decision.id for decision in decisions]
         found = await session.scalars(

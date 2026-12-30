@@ -30,3 +30,8 @@ class CaseStatus(StrEnum):
     OPEN = "open"
     APPROVED = "approved"
     REJECTED = "rejected"
+
+
+class AccountVerdict(StrEnum):
+    MULE = "mule"
+    CLEARED = "cleared"

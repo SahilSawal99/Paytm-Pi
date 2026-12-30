@@ -10,6 +10,7 @@ from app.models.enums import CaseStatus, Outcome
 from app.schemas.common import Page, PageParams
 from app.schemas.dashboard import CaseDetail, CaseNoteResponse, CaseSummary
 from app.services import audit
+from app.services.accounts import record_approved_transfer
 from app.services.transactions import get_transaction
 
 
@@ -108,11 +109,13 @@ async def resolve_case(
         update(Case)
         .where(Case.id == case_id, Case.status == CaseStatus.OPEN)
         .values(status=status, resolved_by=user.id, resolved_at=func.now())
-        .returning(Case.id)
+        .returning(Case)
     )
     if resolved is None:
         await _require_case(session, case_id)
         raise CaseAlreadyResolvedError
+    if status == CaseStatus.APPROVED:
+        await record_approved_transfer(session, resolved)
 
     case = await get_case(session, case_id)
     audit.record(

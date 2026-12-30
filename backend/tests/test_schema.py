@@ -8,7 +8,18 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import ApiKey, AuditLog, Case, Customer, Decision, Device, Event, User
+from app.models import (
+    AccountReview,
+    ApiKey,
+    AuditLog,
+    Case,
+    Customer,
+    Decision,
+    Device,
+    Event,
+    Transfer,
+    User,
+)
 
 
 async def make_event(session: AsyncSession, **changes: Any) -> Event:
@@ -100,3 +111,57 @@ async def test_audit_log_is_append_only(session: AsyncSession, statement: str) -
     await session.flush()
     with pytest.raises(IntegrityError, match="append-only"):
         await session.execute(text(statement))
+
+
+async def make_decision(session: AsyncSession) -> Decision:
+    event = await make_event(session)
+    session.add(event)
+    await session.flush()
+    decision = Decision(event_id=event.id, outcome="allow", reasons=[], facts={}, latency_ms=1.0)
+    session.add(decision)
+    await session.flush()
+    return decision
+
+
+@pytest.mark.parametrize(
+    ("changes", "constraint"),
+    [
+        ({"amount_paise": 0}, "ck_transfers_amount_positive"),
+        ({"payee_ref": "cust_1"}, "ck_transfers_two_accounts"),
+    ],
+)
+async def test_invalid_transfer_is_rejected(
+    session: AsyncSession, changes: dict[str, Any], constraint: str
+) -> None:
+    decision = await make_decision(session)
+    values = {"payer_ref": "cust_1", "payee_ref": "payee_1", "amount_paise": 1} | changes
+    session.add(Transfer(decision_id=decision.id, moved_at=datetime.now(UTC), **values))
+    with pytest.raises(IntegrityError, match=constraint):
+        await session.flush()
+
+
+@pytest.mark.parametrize(
+    ("verdict", "expires", "constraint"),
+    [
+        ("cleared", False, "ck_account_reviews_expiry"),
+        ("mule", True, "ck_account_reviews_expiry"),
+        ("maybe", False, "ck_account_reviews_verdict"),
+    ],
+)
+async def test_invalid_account_review_is_rejected(
+    session: AsyncSession, verdict: str, expires: bool, constraint: str
+) -> None:
+    user = User(email="reviewer@example.com", password_hash="x", role="analyst")  # noqa: S106
+    session.add(user)
+    await session.flush()
+    session.add(
+        AccountReview(
+            account_ref="cust_1",
+            verdict=verdict,
+            note="n",
+            reviewed_by=user.id,
+            expires_at=datetime.now(UTC) if expires else None,
+        )
+    )
+    with pytest.raises(IntegrityError, match=constraint):
+        await session.flush()
