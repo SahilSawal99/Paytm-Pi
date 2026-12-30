@@ -1,4 +1,4 @@
-import type { Unit } from "./types";
+import type { AccountSummary, Unit } from "./types";
 
 const rupees = new Intl.NumberFormat("en-IN", {
   style: "currency",
@@ -29,6 +29,16 @@ export function formatValue(value: number, unit: Unit): string {
   if (unit === "yes_no") return value ? "Yes" : "No";
   return formatNumber(value);
 }
+
+/** An account's page, and its path in the API. */
+export const accountPath = (id: string) =>
+  `/accounts/${encodeURIComponent(id)}`;
+
+/** "80%", or a dash when nothing came in to pass on. */
+export const passedOn = (account: AccountSummary) =>
+  account.received_24h_paise === 0
+    ? "–"
+    : formatValue(account.passed_on_percent_24h, "percent");
 
 const RUPEES = /^\d{1,13}(\.\d{1,2})?$/;
 

@@ -21,12 +21,18 @@ export function ConfirmDialog({
   title,
   description,
   confirmLabel,
+  ready = true,
   onConfirm,
+  children,
 }: {
   trigger: React.ReactNode;
   title: string;
   description: string;
   confirmLabel: string;
+  /** False while something in the dialog still has to be filled in. */
+  ready?: boolean;
+  /** Anything to fill in before confirming. */
+  children?: React.ReactNode;
   onConfirm: () => Promise<unknown>;
 }) {
   const [open, setOpen] = useState(false);
@@ -64,6 +70,7 @@ export function ConfirmDialog({
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
+        {children}
         {error && (
           <Alert variant="destructive">
             <AlertDescription>{error}</AlertDescription>
@@ -71,7 +78,7 @@ export function ConfirmDialog({
         )}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
-          <AlertDialogAction onClick={confirm} disabled={busy}>
+          <AlertDialogAction onClick={confirm} disabled={busy || !ready}>
             {busy ? "Saving…" : confirmLabel}
           </AlertDialogAction>
         </AlertDialogFooter>

@@ -6,6 +6,7 @@ import {
   LayoutDashboard,
   ScrollText,
   SlidersHorizontal,
+  Users,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -17,6 +18,7 @@ const LINKS = [
   { href: "/", label: "Overview", icon: LayoutDashboard },
   { href: "/transactions", label: "Transactions", icon: ArrowLeftRight },
   { href: "/cases", label: "Cases", icon: FolderSearch },
+  { href: "/accounts", label: "Accounts", icon: Users },
   { href: "/rules", label: "Rules", icon: SlidersHorizontal },
   { href: "/audit", label: "Audit log", icon: ScrollText, adminOnly: true },
 ];

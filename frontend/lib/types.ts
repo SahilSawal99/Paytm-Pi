@@ -6,6 +6,7 @@ export type Outcome = "allow" | "challenge" | "hold" | "block";
 export type CaseStatus = "open" | "approved" | "rejected";
 export type RuleCategory =
   "account_takeover" | "promo_abuse" | "transaction_fraud" | "mule_account";
+export type AccountVerdict = "mule" | "cleared";
 export type Operator = "lt" | "lte" | "gt" | "gte" | "eq" | "ne";
 export type Unit = "paise" | "hours" | "count" | "percent" | "yes_no";
 
@@ -76,6 +77,43 @@ export type CaseDetail = {
   resolved_at: string | null;
   transaction: TransactionDetail;
   notes: { id: string; author: string; body: string; created_at: string }[];
+};
+
+export type AccountSummary = {
+  account_id: string;
+  verdict: AccountVerdict | null;
+  senders_24h: number;
+  received_24h_paise: number;
+  sent_24h_paise: number;
+  passed_on_percent_24h: number;
+};
+
+export type AccountDetail = AccountSummary & {
+  /** Newest first. */
+  reviews: {
+    account_id: string;
+    verdict: AccountVerdict;
+    note: string;
+    reviewed_by: string;
+    created_at: string;
+    expires_at: string | null;
+  }[];
+};
+
+export type AccountLink = {
+  account_id: string;
+  verdict: AccountVerdict | null;
+  payments: number;
+  amount_paise: number;
+  last_moved_at: string;
+};
+
+/** At most 50 accounts in all. The totals say how many there really are. */
+export type AccountNetwork = {
+  senders: AccountLink[];
+  senders_total: number;
+  receivers: AccountLink[];
+  receivers_total: number;
 };
 
 export type Condition = { field: string; op: Operator; value: number };

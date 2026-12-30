@@ -29,6 +29,19 @@ class AccountNotFoundError(Exception):
     """No customer or payee has this ID, so it is most likely a typing mistake."""
 
 
+async def account_exists(session: AsyncSession, account_ref: str) -> bool:
+    """Whether any event has mentioned it, as the customer or as the payee."""
+    found = await session.scalar(
+        select(
+            or_(
+                exists().where(Customer.external_ref == account_ref),
+                exists().where(Event.payee_ref == account_ref),
+            )
+        )
+    )
+    return bool(found)
+
+
 async def review_account(
     session: AsyncSession,
     request: Request,
@@ -38,15 +51,7 @@ async def review_account(
     note: str,
 ) -> AccountReviewResponse:
     """Save a verdict. Earlier ones stay as history, and payments use the new one at once."""
-    known = await session.scalar(
-        select(
-            or_(
-                exists().where(Customer.external_ref == account_ref),
-                exists().where(Event.payee_ref == account_ref),
-            )
-        )
-    )
-    if not known:
+    if not await account_exists(session, account_ref):
         raise AccountNotFoundError
 
     review = AccountReview(

@@ -1,4 +1,5 @@
 import type {
+  AccountVerdict,
   CaseStatus,
   EventType,
   Operator,
@@ -24,6 +25,11 @@ export const CASE_STATUSES: Record<CaseStatus, string> = {
   open: "Open",
   approved: "Approved",
   rejected: "Rejected",
+};
+
+export const ACCOUNT_VERDICTS: Record<AccountVerdict, string> = {
+  mule: "Confirmed mule",
+  cleared: "Cleared",
 };
 
 export const RULE_CATEGORIES: Record<RuleCategory, string> = {

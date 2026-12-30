@@ -119,7 +119,7 @@ test("overview counts real events", async ({ page, request }) => {
   await expect(page).toHaveURL("/cases");
 });
 
-for (const path of ["/", "/transactions", "/cases", "/rules", "/audit"]) {
+for (const path of ["/", "/transactions", "/cases", "/accounts", "/rules", "/audit"]) {
   test(`${path} explains a failed load and recovers`, async ({ page }) => {
     await signInAs(page, "admin");
     await page.route(/\/api\//, (route) =>
@@ -141,6 +141,8 @@ test("unknown IDs say so", async ({ page }) => {
   for (const [path, message] of [
     [`/transactions/${id}`, "This transaction doesn't exist."],
     ["/cases/not-an-id", "This case doesn't exist."],
+    ["/accounts/nobody", "No event has mentioned this account."],
+    ["/accounts/not%20an%20id", "No event has mentioned this account."],
     [`/rules/${id}`, "This rule doesn't exist."],
     ["/nowhere", "This page doesn't exist"],
   ]) {

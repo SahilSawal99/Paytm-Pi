@@ -1,7 +1,9 @@
+import Link from "next/link";
+
 import { OutcomeBadge } from "@/components/badges";
 import { DateTime } from "@/components/date-time";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { formatPaise, formatValue } from "@/lib/format";
+import { accountPath, formatPaise, formatValue } from "@/lib/format";
 import { EVENT_TYPES } from "@/lib/labels";
 import type { TransactionDetail } from "@/lib/types";
 
@@ -62,9 +64,11 @@ export function TransactionDetails({
           <Details
             items={{
               Type: EVENT_TYPES[transaction.type],
-              Customer: transaction.customer_id,
+              Customer: <AccountLink id={transaction.customer_id} />,
               Device: transaction.device_id,
-              Payee: transaction.payee_id,
+              Payee: transaction.payee_id && (
+                <AccountLink id={transaction.payee_id} />
+              ),
               "Promo code": transaction.promo_code,
               "Login result":
                 transaction.login_success === null
@@ -101,6 +105,14 @@ export function TransactionDetails({
         </CardContent>
       </Card>
     </div>
+  );
+}
+
+function AccountLink({ id }: { id: string }) {
+  return (
+    <Link href={accountPath(id)} className="text-link hover:underline">
+      {id}
+    </Link>
   );
 }
 

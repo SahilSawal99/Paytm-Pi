@@ -1,4 +1,4 @@
-import { formatPaise } from "@/lib/format";
+import { accountPath, formatPaise } from "@/lib/format";
 import type { AuditEntry } from "@/lib/types";
 
 const CHANGED: Record<string, string> = {
@@ -16,6 +16,7 @@ export function describeEntry({ action, details, target_id }: AuditEntry): {
 } {
   const rule = { href: `/rules/${target_id}` };
   const caseLink = { href: `/cases/${target_id}` };
+  const account = { href: accountPath(String(details.account_id)) };
   const payment = () =>
     `${formatPaise(Number(details.amount_paise))} from ${details.customer_id}`;
 
@@ -44,9 +45,12 @@ export function describeEntry({ action, details, target_id }: AuditEntry): {
     case "case.note_added":
       return { text: "Added a note to a case", ...caseLink };
     case "account.marked_mule":
-      return { text: `Marked account ${details.account_id} as a mule` };
+      return {
+        text: `Marked account ${details.account_id} as a mule`,
+        ...account,
+      };
     case "account.cleared":
-      return { text: `Cleared account ${details.account_id}` };
+      return { text: `Cleared account ${details.account_id}`, ...account };
     default:
       return { text: action };
   }

@@ -78,6 +78,7 @@ they were attacked in an earlier run.
 | Overview | Total events, approval rate, blocked amount, open cases |
 | Transactions | Every event, its decision and the reasons |
 | Cases | Held and blocked payments to approve or reject, with notes |
+| Accounts | Money in and out of each account, who it came from and went to, and mule reviews |
 | Rules | Admins create, edit and turn rules on or off. Analysts can read them |
 | Audit log | Sign-ins, rule changes, case actions and account reviews. Admins only |
 
@@ -141,9 +142,10 @@ what share of it they have passed on, including this payment.
 - The same ID is the same account, whether it is a `customer_id` or a `payee_id`.
 - Allowed and challenged payments count as money moved. Held and blocked ones count only
   once staff approve their case, from that moment.
-- Staff can mark an account as a mule, or clear it for 30 days, with a note. The latest review
-  counts, and every review is in the audit log. For now this is `POST /api/accounts/{id}/review`,
-  without a page.
+- On an account's page, staff can mark it as a mule, or clear it for 30 days, with a note. The
+  latest review counts, and every review is in the audit log.
+- The graph shows up to 50 accounts, those with the largest amounts, and the table below it
+  lists the same ones. On a phone there is only the table.
 - The first part of the money gets through, because a hold starts only at 80%. A mule who waits
   longer than 24 hours isn't noticed.
 - RiskShield sees only the payments sent to it, so cash and other banks are invisible.

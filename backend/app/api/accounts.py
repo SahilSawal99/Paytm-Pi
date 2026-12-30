@@ -1,11 +1,60 @@
-from fastapi import APIRouter, HTTPException, Request, status
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from app.api.dependencies import CurrentUser, SessionDep
-from app.schemas.accounts import AccountReviewCreate, AccountReviewResponse
+from app.schemas.accounts import (
+    AccountDetail,
+    AccountFilter,
+    AccountNetwork,
+    AccountReviewCreate,
+    AccountReviewResponse,
+    AccountSummary,
+)
+from app.schemas.common import Page, PageParams, TimeRange
 from app.schemas.decisions import Reference
+from app.services import account_pages as pages
 from app.services import accounts as service
 
 router = APIRouter(prefix="/accounts", tags=["accounts"])
+
+NOT_FOUND = HTTPException(status.HTTP_404_NOT_FOUND, "No event has mentioned this account.")
+
+
+@router.get("")
+async def list_accounts(
+    user: CurrentUser,
+    session: SessionDep,
+    page: Annotated[PageParams, Depends()],
+    show: AccountFilter = AccountFilter.ACTIVE,
+    account: Annotated[str | None, Query(max_length=100, pattern=r"^[^\x00]*$")] = None,
+) -> Page[AccountSummary]:
+    """Accounts paid by the most people first. `account` matches the start of the ID."""
+    return await pages.list_accounts(session, page, show=show, starts_with=account)
+
+
+@router.get("/{account_id}")
+async def get_account(
+    account_id: Reference, user: CurrentUser, session: SessionDep
+) -> AccountDetail:
+    try:
+        return await pages.get_account(session, account_id)
+    except service.AccountNotFoundError:
+        raise NOT_FOUND from None
+
+
+@router.get("/{account_id}/network")
+async def get_network(
+    account_id: Reference,
+    user: CurrentUser,
+    session: SessionDep,
+    range: TimeRange = TimeRange.DAY,
+) -> AccountNetwork:
+    """Who paid this account and who it paid."""
+    try:
+        return await pages.get_network(session, account_id, range)
+    except service.AccountNotFoundError:
+        raise NOT_FOUND from None
 
 
 @router.post("/{account_id}/review", status_code=status.HTTP_201_CREATED)
@@ -22,6 +71,4 @@ async def review_account(
             session, request, user, account_id, body.verdict, body.note
         )
     except service.AccountNotFoundError:
-        raise HTTPException(
-            status.HTTP_404_NOT_FOUND, "No event has mentioned this account."
-        ) from None
+        raise NOT_FOUND from None
