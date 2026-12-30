@@ -13,7 +13,7 @@ from app.core.config import SeedSettings, Settings
 from app.core.database import create_engine
 from app.core.migrations import alembic_config
 from app.main import create_app
-from app.models import Customer, Device
+from app.models import Customer, CustomerDevice, Device
 from app.seed import PastPayment, add_past_payments, seed_all
 from tests.databases import recreate_database
 
@@ -23,18 +23,25 @@ async def seed(settings: Settings) -> None:
     async with AsyncSession(engine) as session, session.begin():
         await seed_all(session, SeedSettings())
         await add_history(session, "e2e_regular", "e2e_landlord", [4_000, 100, 250, 900, 60])
+        # They know their payee, so a large payment to it is challenged and not held.
+        for customer in ("e2e_shopper_1", "e2e_shopper_2"):
+            await add_history(session, customer, "e2e_garage", [1_000])
     await engine.dispose()
 
 
 async def add_history(
     session: AsyncSession, customer_ref: str, payee: str, rupees: list[int]
 ) -> None:
-    """One payment a day, until 10 days ago."""
+    """One payment a day, until 10 days ago, from a device they have used for a month."""
     customer = Customer(external_ref=customer_ref)
     device = Device(external_ref=f"dev_{customer_ref}")
     session.add_all([customer, device])
     await session.flush()
     now = datetime.now(UTC)
+    first_seen = now - timedelta(days=30)
+    session.add(
+        CustomerDevice(customer_id=customer.id, device_id=device.id, first_seen_at=first_seen)
+    )
     await add_past_payments(
         session,
         [

@@ -114,11 +114,12 @@ and how much fraud and how many genuine payments it would have stopped. Nothing 
 To watch a rule on new traffic first, save it switched off and test it again later. Every
 decision stores the facts the rules saw, so the result is what the rule would have decided.
 Events from before RiskShield recorded a fact are left out of tests that use it, and the
-result says how many. Payments blocked by a customer's own stop are left out too, because no rule
+result says how many. Payments stopped by the customer are left out too, because no rule
 would have changed them.
 
 Each test compares one rule with the decisions made at the time. It can't show how
-customers or fraudsters would have reacted.
+customers or fraudsters would have reacted. An extra check counts as stopping a payment only if one
+took place and wasn't passed.
 
 ## Ask for a decision yourself
 
@@ -142,6 +143,35 @@ get HTTP 409.
 `type` can also be `login` (with `success`), `signup` or `promo` (with `promo_code`).
 Full API docs are at <http://127.0.0.1:8000/docs>.
 
+## Say how an extra check ended
+
+`challenge` means that your app should check that it's really the customer, with a code or a PIN for
+example. Before you send the money, say how that went:
+
+```bash
+curl -s http://127.0.0.1:8000/v1/check-results \
+  -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
+  -d '{"decision_id": "THE-DECISION-ID", "result": "passed"}'
+```
+
+The result is `passed`, `failed` or `no_answer`. Send the money only if the answer has
+`"go_ahead": true`.
+
+- It is `false` if the check wasn't passed, or if the customer has
+  [stopped their payments](#stop-a-customers-payments) since. If you get no answer, send the same
+  result again, and don't send the money until you have one.
+- The first result is final. Sending it again gives the same answer, and another one gets HTTP 409.
+  If the customer wants to try again, ask for a new decision with a new `Idempotency-Key`.
+- Until you say how a check ended, the payment counts as sent. If it doesn't go ahead, it stops
+  counting, for the payee too.
+- A check that wasn't passed says nothing about who was paying. Honest people mistype codes too.
+  So it isn't marked as fraud and opens no case.
+- RiskShield can't see whether you really did the check. And a thief who has the customer's phone may
+  pass it.
+- Only payments have results, not logins, signups or promos.
+
+A payment's page shows how its check ended, and **Transactions** can be filtered by it.
+
 ## Stop a customer's payments
 
 A customer who suspects fraud can stop all of their outgoing payments at once. Their app asks for
@@ -159,7 +189,8 @@ curl -s http://127.0.0.1:8000/v1/payment-stops \
 - A stop never ends by itself. Only staff can allow payments again, with a note on how they
   checked that it was really the customer. Otherwise a thief with the phone could do it.
 - Payments that were already held can be rejected, but not approved until payments are allowed
-  again.
+  again. One that is waiting for its [extra check](#say-how-an-extra-check-ended) doesn't go ahead,
+  even if the check is passed.
 - Sending the request again while payments are stopped changes nothing. If it is sent after staff
   allowed payments again, they stop again.
 - A blocked payment stays blocked when it is retried with the same `Idempotency-Key`. Once payments
@@ -195,12 +226,13 @@ in only one way: fraud doesn't count as [usual](#unusual-payments) for that cust
 | Payment | Counts as |
 | --- | --- |
 | Has a verdict | What the verdict says |
-| No verdict, allowed or challenged | Genuine, because nobody reports a payment that was fine |
-| No verdict, held or blocked | Not judged yet, and left out of the percentages |
-| Blocked by the customer's own stop | Not counted, whatever its verdict. Results shows these on a line of their own, with how much was fraud |
+| No verdict, and it went through | Genuine, because nobody reports a payment that was fine |
+| No verdict, and it was stopped | Not judged yet, and left out of the percentages |
+| Stopped by the customer | Not counted, whatever its verdict. Results shows these on a line of their own, with how much was fraud |
 
-- Fraud counts as stopped if it was held or blocked and staff didn't approve it. A challenge
-  doesn't count as stopped, because clients don't report how it ended.
+- Fraud counts as stopped if it was held or blocked and staff didn't approve it, or if the customer
+  failed the [extra check](#say-how-an-extra-check-ended) or didn't answer. An extra check without a
+  result counts as got through.
 - Fraud that nobody reports counts as genuine, so the figures look better than the truth. Recent
   days look better too, until the reports come in.
 - Money that a mule passes on is counted each time it moves.
@@ -255,8 +287,9 @@ check how many people paid this customer in the last 24 hours, how much they rec
 what share of it they have passed on, including this payment.
 
 - The same ID is the same account, whether it is a `customer_id` or a `payee_id`.
-- Allowed and challenged payments count as money moved. Held and blocked ones count only
-  once staff approve their case, from that moment.
+- Allowed and challenged payments count as money moved, unless a challenged one didn't go ahead
+  after its extra check. Held and blocked ones count only once staff approve their case, from that
+  moment.
 - On an account's page, staff can mark it as a mule, or clear it for 30 days, with a note. The
   latest review counts, and every review is in the audit log.
 - The graph shows up to 50 accounts, those with the largest amounts, and the table below it
@@ -313,8 +346,8 @@ version of RiskShield is brought up to date.
 - Each API key can ask for 100 decisions at once, then 100 per second. Over that, the answer is
   HTTP 429, with the seconds to wait in `Retry-After`. Nothing is saved, so send the same
   request again. Change the limit with `DECISIONS_PER_SECOND` in `.env`, then restart the API.
-  Reports and payment stops each have a separate limit of the same size. So reports never get a
-  payment refused, and nothing else gets a stop refused.
+  Reports, check results and payment stops each have a separate limit of the same size. So reports
+  never get a payment refused, and nothing else gets a check result or a stop refused.
 - Changing a `SEED_` password or key in `.env` doesn't change one that already exists.
 - Counts such as "payments in 10 minutes" come from Redis. PostgreSQL takes over while
   Redis is down, and until Redis has a full window of data again.

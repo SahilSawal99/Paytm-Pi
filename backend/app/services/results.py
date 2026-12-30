@@ -7,7 +7,7 @@ from sqlalchemy import Select, String, cast, column, func, or_, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Case, Decision, Event, Rule
+from app.models import Case, Decision, Event, ExtraCheck, Rule
 from app.models.enums import CaseStatus, EventType, Outcome
 from app.schemas.common import PaymentTotal, TimeRange
 from app.schemas.results import ResultsResponse, RuleResult
@@ -43,18 +43,27 @@ async def _measure(session: AsyncSession, time_range: TimeRange) -> ResultsRespo
                 truth().label("truth"),
                 approved.label("approved"),
                 STOPPED_BY_CUSTOMER.label("by_customer"),
+                # Empty if there was no extra check, or if the client hasn't said how it ended.
+                ExtraCheck.went_ahead,
                 func.count().label("payments"),
                 func.sum(Event.amount_paise).label("amount"),
             )
             .outerjoin(LATEST_VERDICTS, LATEST_VERDICTS.c.decision_id == Decision.id)
             .outerjoin(Case, Case.decision_id == Decision.id)
-            .group_by("outcome", "truth", "approved", "by_customer")
+            .outerjoin(ExtraCheck, ExtraCheck.decision_id == Decision.id)
+            .group_by("outcome", "truth", "approved", "by_customer", "went_ahead")
         )
     ).all()
     by_customer = [row for row in groups if row.by_customer]
     judged = [row for row in groups if not row.by_customer]
     fraud = [row for row in judged if row.truth == Truth.FRAUD]
     genuine = [row for row in judged if row.truth == Truth.GENUINE]
+    waiting = [row for row in judged if row.truth == Truth.WAITING]
+    # By how the check ended: passed, not passed, or no result.
+    checked = {
+        end: [row for row in fraud if row.outcome == Outcome.CHALLENGE and row.went_ahead is end]
+        for end in (True, False, None)
+    }
 
     times = (
         await session.execute(
@@ -68,12 +77,15 @@ async def _measure(session: AsyncSession, time_range: TimeRange) -> ResultsRespo
     return ResultsResponse(
         payments=sum(row.payments for row in groups),
         fraud_stopped=_total(r for r in fraud if r.outcome in STOPPED and not r.approved),
-        fraud_challenged=_total(r for r in fraud if r.outcome == Outcome.CHALLENGE),
+        fraud_stopped_by_check=_total(checked[False]),
+        fraud_passed_check=_total(checked[True]),
+        fraud_check_unknown=_total(checked[None]),
         fraud_allowed=_total(r for r in fraud if r.outcome == Outcome.ALLOW),
         fraud_approved=_total(r for r in fraud if r.approved),
         genuine=_total(genuine),
-        genuine_stopped=_total(r for r in genuine if r.outcome in STOPPED),
-        waiting=_total(r for r in judged if r.truth == Truth.WAITING),
+        genuine_stopped=_total(r for r in genuine if r.outcome in STOPPED or r.went_ahead is False),
+        waiting=_total(r for r in waiting if r.outcome in STOPPED),
+        waiting_after_check=_total(r for r in waiting if r.outcome == Outcome.CHALLENGE),
         stopped_by_customer=_total(by_customer),
         stopped_by_customer_fraud=_total(r for r in by_customer if r.truth == Truth.FRAUD),
         half_decided_in_ms=times.half,

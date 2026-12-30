@@ -307,7 +307,7 @@ function Verdicts({
         <Figure
           label="Not judged yet"
           value={formatNumber(verdicts.matched_waiting)}
-          detail="held or blocked"
+          detail="because they were stopped"
         />
       </dl>
       {fraud_stopped.payments + genuine_stopped.payments > 0 && (

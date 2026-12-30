@@ -6,7 +6,14 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
-from app.models.enums import CaseStatus, EventType, Outcome, PaymentVerdict, ReviewSource
+from app.models.enums import (
+    CaseStatus,
+    CheckResult,
+    EventType,
+    Outcome,
+    PaymentVerdict,
+    ReviewSource,
+)
 from app.rules.fields import FieldName, Unit
 from app.schemas.common import NoteText
 
@@ -22,6 +29,13 @@ class OverviewResponse(BaseModel):
     open_cases: int
 
 
+class ExtraCheckResponse(BaseModel):
+    result: CheckResult
+    # No if the customer had stopped their payments by then, even if the check was passed.
+    went_ahead: bool
+    reported_at: datetime
+
+
 class TransactionSummary(BaseModel):
     decision_id: UUID
     type: EventType
@@ -32,6 +46,8 @@ class TransactionSummary(BaseModel):
     received_at: datetime
     # Empty when nobody has said whether it was fraud. Only payments can have one.
     verdict: PaymentVerdict | None
+    # Empty until the client says how it ended. Only challenged payments can have one.
+    extra_check: ExtraCheckResponse | None
 
 
 class Fact(BaseModel):

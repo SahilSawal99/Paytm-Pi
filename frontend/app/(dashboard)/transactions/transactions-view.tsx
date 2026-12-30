@@ -3,7 +3,11 @@
 import { Search } from "lucide-react";
 import Link from "next/link";
 
-import { OutcomeBadge, VerdictBadge } from "@/components/badges";
+import {
+  ExtraCheckBadge,
+  OutcomeBadge,
+  VerdictBadge,
+} from "@/components/badges";
 import { DateTime } from "@/components/date-time";
 import { FilterSelect } from "@/components/filter-select";
 import { PageHeader } from "@/components/page-header";
@@ -14,6 +18,7 @@ import { Input } from "@/components/ui/input";
 import { TableCell, TableHead, TableRow } from "@/components/ui/table";
 import { formatPaise } from "@/lib/format";
 import {
+  CHECK_ENDS,
   EVENT_TYPES,
   OUTCOMES,
   PAYMENT_VERDICTS,
@@ -30,6 +35,7 @@ export function TransactionsView() {
   const values = {
     type: filters.get("type"),
     outcome: filters.get("outcome"),
+    check: filters.get("check"),
     verdict: filters.get("verdict"),
     range: filters.get("range"),
     customer: filters.get("customer"),
@@ -61,6 +67,13 @@ export function TransactionsView() {
           onChange={(outcome) => filters.update({ outcome })}
           options={OUTCOMES}
           all="All decisions"
+        />
+        <FilterSelect
+          label="Extra check"
+          value={values.check}
+          onChange={(check) => filters.update({ check })}
+          options={CHECK_ENDS}
+          all="Any or none"
         />
         <FilterSelect
           label="Verdict"
@@ -155,7 +168,13 @@ export function TransactionsView() {
                     : formatPaise(item.amount_paise)}
                 </TableCell>
                 <TableCell>
-                  <OutcomeBadge outcome={item.outcome} />
+                  <span className="flex items-center gap-1.5">
+                    <OutcomeBadge outcome={item.outcome} />
+                    {item.type === "payment" &&
+                      item.outcome === "challenge" && (
+                        <ExtraCheckBadge check={item.extra_check} />
+                      )}
+                  </span>
                 </TableCell>
                 <TableCell>
                   {item.verdict ? <VerdictBadge verdict={item.verdict} /> : "–"}

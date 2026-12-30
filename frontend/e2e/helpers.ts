@@ -52,6 +52,20 @@ export async function sendPayment(
   return response.json();
 }
 
+/** Say how an extra check ended, as a payment system would. Returns whether to go ahead. */
+export async function endCheck(
+  request: APIRequestContext,
+  decision_id: string,
+  result: "passed" | "failed" | "no_answer",
+): Promise<boolean> {
+  const response = await request.post(`${E2E_API_URL}/v1/check-results`, {
+    headers: { "X-API-Key": E2E_API_KEY },
+    data: { decision_id, result },
+  });
+  expect(response.status()).toBe(200);
+  return (await response.json()).go_ahead;
+}
+
 /** Say how a payment turned out, as a payment system would. */
 export async function reportPayment(
   request: APIRequestContext,

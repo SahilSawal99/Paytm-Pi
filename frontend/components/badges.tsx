@@ -2,6 +2,7 @@ import {
   Ban,
   Check,
   CircleCheck,
+  CircleDashed,
   CircleDot,
   CirclePause,
   OctagonPause,
@@ -16,12 +17,15 @@ import { Badge } from "@/components/ui/badge";
 import {
   ACCOUNT_VERDICTS,
   CASE_STATUSES,
+  CHECK_ENDS,
+  CHECK_RESULTS,
   OUTCOMES,
   PAYMENT_VERDICTS,
 } from "@/lib/labels";
 import type {
   AccountVerdict,
   CaseStatus,
+  ExtraCheck,
   Outcome,
   PaymentVerdict,
 } from "@/lib/types";
@@ -75,6 +79,29 @@ export function PaymentsStoppedBadge() {
     <Badge className="gap-1 bg-orange-200 text-orange-950">
       <OctagonPause aria-hidden="true" />
       Payments stopped
+    </Badge>
+  );
+}
+
+const CHECK_ICONS = { passed: Check, failed: X, no_answer: X };
+
+/** Plain, because passing isn't always good: a thief with the customer's phone can do it too. */
+export function ExtraCheckBadge({ check }: { check: ExtraCheck | null }) {
+  const stopped = check?.result === "passed" && !check.went_ahead;
+  const Icon =
+    check === null
+      ? CircleDashed
+      : stopped
+        ? OctagonPause
+        : CHECK_ICONS[check.result];
+  return (
+    <Badge variant="outline" className="gap-1 bg-card">
+      <Icon aria-hidden="true" />
+      {check === null
+        ? CHECK_ENDS.no_result
+        : stopped
+          ? CHECK_ENDS.customer_stopped
+          : CHECK_RESULTS[check.result]}
     </Badge>
   );
 }

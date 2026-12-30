@@ -2,6 +2,7 @@ import Link from "next/link";
 
 import { OutcomeBadge, VerdictBadge } from "@/components/badges";
 import { DateTime } from "@/components/date-time";
+import { ExtraCheck } from "@/components/extra-check";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { UsualPayments } from "@/components/usual-payments";
 import { accountPath, formatPaise, formatValue } from "@/lib/format";
@@ -56,6 +57,11 @@ export function TransactionDetails({
           )}
         </CardContent>
       </Card>
+
+      {transaction.type === "payment" &&
+        transaction.outcome === "challenge" && (
+          <ExtraCheck check={transaction.extra_check} />
+        )}
 
       {transaction.usual && (
         <UsualPayments
@@ -186,7 +192,7 @@ function Details({ items }: { items: Record<string, React.ReactNode> }) {
         .map(([label, value]) => (
           <div key={label} className="flex justify-between gap-4 py-2">
             <dt className="text-muted-foreground">{label}</dt>
-            <dd className="min-w-0 text-right break-words">{value}</dd>
+            <dd className="max-w-2/3 shrink-0 text-right break-words">{value}</dd>
           </div>
         ))}
     </dl>

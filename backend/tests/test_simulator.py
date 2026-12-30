@@ -244,7 +244,7 @@ async def test_problems_are_explained(simulator: ModuleType, client: AsyncClient
 FIGURES = {
     "Stopped": "fraud_stopped",
     "Allowed": "fraud_allowed",
-    "Given an extra check": "fraud_challenged",
+    "Given an extra check": "fraud_check_unknown",
     "Genuine payments": "genuine",
     "Genuine payments stopped": "genuine_stopped",
     "Stopped by the customer": "stopped_by_customer",

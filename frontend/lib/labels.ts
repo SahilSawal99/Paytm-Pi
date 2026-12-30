@@ -1,6 +1,7 @@
 import type {
   AccountVerdict,
   CaseStatus,
+  CheckResult,
   EventType,
   Operator,
   Outcome,
@@ -36,6 +37,20 @@ export const ACCOUNT_VERDICTS: Record<AccountVerdict, string> = {
 export const PAYMENT_VERDICTS: Record<PaymentVerdict, string> = {
   fraud: "Fraud",
   genuine: "Genuine",
+};
+
+export const CHECK_RESULTS: Record<CheckResult, string> = {
+  passed: "Passed",
+  failed: "Failed",
+  no_answer: "No answer",
+};
+
+/** What came of an extra check. Every challenged payment is in one of these. */
+export const CHECK_ENDS = {
+  passed: "Passed",
+  not_passed: "Failed or no answer",
+  customer_stopped: "Stopped by the customer",
+  no_result: "No result",
 };
 
 export const RULE_CATEGORIES: Record<RuleCategory, string> = {

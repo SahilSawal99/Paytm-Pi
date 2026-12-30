@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import Customer, CustomerDevice, Decision, Event
 from app.services import results as service
 from tests.test_dashboard_api import HELD_AMOUNT, send
+from tests.test_extra_checks import go_ahead
 from tests.test_payment_reviews import mark, report
 from tests.test_payment_stops import stop
 
@@ -57,7 +58,14 @@ async def resolve(client: AsyncClient, staff: AsyncClient, amount: int, action: 
     return decision_id
 
 
-async def challenged(app: FastAPI, client: AsyncClient, amount: int) -> str:
+async def challenged(
+    app: FastAPI,
+    client: AsyncClient,
+    amount: int,
+    result: str | None = None,
+    *,
+    stops: bool = False,
+) -> str:
     """From a device the customer has used for a while. Otherwise the payment is held."""
     payer = customer()
     await send(client, payer, "login", success=True)
@@ -68,7 +76,12 @@ async def challenged(app: FastAPI, client: AsyncClient, amount: int) -> str:
             .where(CustomerDevice.customer_id == payer_id)
             .values(first_seen_at=func.now() - timedelta(days=30))
         )
-    return await send(client, payer, amount_paise=amount)
+    decision_id = await send(client, payer, amount_paise=amount)
+    if stops:
+        await stop(client, payer)
+    if result:
+        assert await go_ahead(client, decision_id, result) is (result == "passed" and not stops)
+    return decision_id
 
 
 async def test_every_combination_is_counted_once(
@@ -85,9 +98,21 @@ async def test_every_combination_is_counted_once(
     await report(client, corrected, "fraud")
     await mark(analyst, corrected, "genuine")
 
-    # Given an extra check, which counts as got through.
+    # Given an extra check. Without a result, or if it was passed, the payment went through.
     await report(client, await challenged(app, client, checked + 1), "fraud")
     await challenged(app, client, checked + 2)
+    await report(client, await challenged(app, client, checked + 3, "passed"), "fraud")
+    await challenged(app, client, checked + 4, "passed")
+    # Otherwise it was stopped, and somebody has to say what it was.
+    await report(client, await challenged(app, client, checked + 5, "failed"), "fraud")
+    await report(client, await challenged(app, client, checked + 6, "no_answer"), "fraud")
+    await report(client, await challenged(app, client, checked + 7, "no_answer"), "genuine")
+    await challenged(app, client, checked + 8, "failed")
+    await challenged(app, client, checked + 9, "no_answer")
+    # The customer stopped their payments during the check. A failed one was stopped by the check.
+    await report(client, await challenged(app, client, checked + 10, "passed", stops=True), "fraud")
+    await challenged(app, client, checked + 11, "passed", stops=True)
+    await report(client, await challenged(app, client, checked + 12, "failed", stops=True), "fraud")
 
     # Held.
     await send(client, customer(), amount_paise=held + 1)  # waiting
@@ -119,23 +144,26 @@ async def test_every_combination_is_counted_once(
     assert found.pop("half_decided_in_ms") > 0
     assert found.pop("almost_all_decided_in_ms") > 0
     assert found == {
-        "payments": 17,
+        "payments": 27,
         "fraud_stopped": total(held + 2, held + 3, 105),
-        "fraud_challenged": total(checked + 1),
+        "fraud_stopped_by_check": total(checked + 5, checked + 6, checked + 12),
+        "fraud_passed_check": total(checked + 3),
+        "fraud_check_unknown": total(checked + 1),
         "fraud_allowed": total(101),
         "fraud_approved": total(held + 5),
-        "genuine": total(102, 103, 104, checked + 2, held + 4, held + 6),
-        "genuine_stopped": total(held + 4, held + 6),
+        "genuine": total(102, 103, 104, checked + 2, checked + 4, checked + 7, held + 4, held + 6),
+        "genuine_stopped": total(held + 4, held + 6, checked + 7),
         "waiting": total(held + 1, 106),
-        "stopped_by_customer": total(107, 108, held + 7),
-        "stopped_by_customer_fraud": total(107),
+        "waiting_after_check": total(checked + 8, checked + 9),
+        "stopped_by_customer": total(107, 108, held + 7, checked + 10, checked + 11),
+        "stopped_by_customer_fraud": total(107, checked + 10),
     }
 
     def counts(name: str) -> tuple[int, int, int]:
         return rules[name]["fraud"], rules[name]["genuine"], rules[name]["waiting"]
 
     assert counts("New device, large amount") == (3, 2, 1)
-    assert counts("High amount") == (1, 1, 0)
+    assert counts("High amount") == (6, 3, 3)
     assert counts("Confirmed mule") == (1, 0, 1)
     assert counts("Too many payments") == (0, 0, 0)  # on, but matched nothing
     # Only payments have verdicts, so other rules can't be judged.
@@ -242,8 +270,9 @@ async def test_totals_add_up_over_everything_the_tests_have_made(
     app: FastAPI, analyst: AsyncClient
 ) -> None:
     found = await results(analyst, "all")
-    fraud = ("fraud_stopped", "fraud_challenged", "fraud_allowed", "fraud_approved")
-    parts = (*fraud, "genuine", "waiting", "stopped_by_customer")
+    fraud = [name for name in found if name.startswith("fraud_")]
+    assert len(fraud) == 6
+    parts = (*fraud, "genuine", "waiting", "waiting_after_check", "stopped_by_customer")
     async with AsyncSession(app.state.engine) as session:
         payments, amount = (
             await session.execute(

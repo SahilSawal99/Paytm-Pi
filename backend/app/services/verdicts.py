@@ -3,17 +3,64 @@
 from enum import StrEnum
 from typing import Any
 
-from sqlalchemy import ColumnElement, ScalarSelect, String, case, false, func, literal, select
+from sqlalchemy import (
+    ColumnElement,
+    ScalarSelect,
+    String,
+    and_,
+    case,
+    exists,
+    false,
+    func,
+    literal,
+    or_,
+    select,
+)
 from sqlalchemy.dialects.postgresql import distinct_on
 
-from app.models import Decision, PaymentReview
-from app.models.enums import Outcome, PaymentVerdict
+from app.models import Decision, Event, ExtraCheck, PaymentReview
+from app.models.enums import CheckResult, EventType, Outcome, PaymentVerdict
 
-# An extra check doesn't count, because clients don't report how it ended.
 STOPPED = (Outcome.HOLD, Outcome.BLOCK)
 
-# Blocked by the customer's own stop, which is the only reason without a rule.
-STOPPED_BY_CUSTOMER = Decision.reasons.contains([{"rule_id": None}])
+
+class CheckEnd(StrEnum):
+    """What came of an extra check. Every payment that was challenged is in one of these."""
+
+    PASSED = "passed"  # and the payment went ahead
+    NOT_PASSED = "not_passed"  # failed, or the customer didn't answer
+    CUSTOMER_STOPPED = "customer_stopped"  # passed, but their payments were stopped by then
+    NO_RESULT = "no_result"  # the client hasn't said, so it counts as gone ahead
+
+
+def _checked(*conditions: ColumnElement[bool]) -> ColumnElement[bool]:
+    # Looked up only for challenged payments, which are few.
+    return and_(
+        Decision.outcome == Outcome.CHALLENGE,
+        exists()
+        .where(ExtraCheck.decision_id == Decision.id, *conditions)
+        # Named, because some queries join ExtraCheck themselves.
+        .correlate(Decision),
+    )
+
+
+CHECK_ENDED: dict[CheckEnd, ColumnElement[bool]] = {
+    CheckEnd.PASSED: _checked(ExtraCheck.went_ahead.is_(True)),
+    CheckEnd.NOT_PASSED: _checked(ExtraCheck.result != CheckResult.PASSED),
+    CheckEnd.CUSTOMER_STOPPED: _checked(
+        ExtraCheck.result == CheckResult.PASSED, ~ExtraCheck.went_ahead
+    ),
+    # Needs the event too, because clients report only on payments.
+    CheckEnd.NO_RESULT: and_(
+        Decision.outcome == Outcome.CHALLENGE, Event.type == EventType.PAYMENT, ~_checked()
+    ),
+}
+
+# By the customer's own stop. Either it blocked the payment, which is the only reason without a
+# rule, or it came during the extra check.
+STOPPED_BY_CUSTOMER = or_(
+    Decision.reasons.contains([{"rule_id": None}]), CHECK_ENDED[CheckEnd.CUSTOMER_STOPPED]
+)
 
 # The verdict that counts for each payment that has one.
 LATEST_VERDICTS = (
@@ -54,7 +101,10 @@ def truth() -> ColumnElement[str]:
     return func.coalesce(
         LATEST_VERDICTS.c.verdict,
         case(
-            (Decision.outcome.in_(STOPPED), literal(Truth.WAITING, String)),
+            (
+                or_(Decision.outcome.in_(STOPPED), _checked(~ExtraCheck.went_ahead)),
+                literal(Truth.WAITING, String),
+            ),
             else_=literal(PaymentVerdict.GENUINE, String),
         ),
     )

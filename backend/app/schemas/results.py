@@ -23,18 +23,23 @@ class ResultsResponse(BaseModel):
     payments: int
     # Held or blocked, and not approved later.
     fraud_stopped: PaymentTotal
-    # The other three got through.
-    fraud_challenged: PaymentTotal
+    # Challenged, and the customer failed the extra check or didn't answer.
+    fraud_stopped_by_check: PaymentTotal
+    # The others got through. For the second, the client hasn't said how the check ended.
+    fraud_passed_check: PaymentTotal
+    fraud_check_unknown: PaymentTotal
     fraud_allowed: PaymentTotal
     fraud_approved: PaymentTotal
     # Includes payments that went through and that nobody reported.
     genuine: PaymentTotal
-    # Held or blocked, even if staff approved them later.
+    # Held or blocked, even if staff approved them later. Or stopped by the extra check.
     genuine_stopped: PaymentTotal
     # Held or blocked, and nobody has said what they were. Not counted above.
     waiting: PaymentTotal
-    # Blocked because the customer had stopped their payments. Not counted above or for any rule,
-    # because it says nothing about how well the rules work.
+    # The same for those that the extra check stopped. They have no case.
+    waiting_after_check: PaymentTotal
+    # Didn't go ahead because the customer had stopped their payments. Not counted above, because
+    # it says nothing about how well the rules work.
     stopped_by_customer: PaymentTotal
     # The part of it that was marked as fraud, which is what stopping saved.
     stopped_by_customer_fraud: PaymentTotal

@@ -9,6 +9,7 @@ from app.schemas.common import Page, PageParams, TimeRange
 from app.schemas.dashboard import PaymentReviewCreate, TransactionDetail, TransactionSummary
 from app.services import payment_reviews
 from app.services import transactions as service
+from app.services.verdicts import CheckEnd
 
 router = APIRouter(prefix="/transactions", tags=["transactions"])
 
@@ -23,16 +24,19 @@ async def list_transactions(
     type: EventType | None = None,
     outcome: Outcome | None = None,
     verdict: PaymentVerdict | None = None,
+    check: CheckEnd | None = None,
     customer: Annotated[str | None, Query(max_length=100, pattern=r"^[^\x00]*$")] = None,
     range: TimeRange = TimeRange.ALL,
 ) -> Page[TransactionSummary]:
-    """Newest first. `customer` matches the start of the customer ID."""
+    """Newest first. `customer` matches the start of the customer ID, and `check` leaves only
+    payments that got an extra check that ended like this."""
     return await service.list_transactions(
         session,
         page,
         type=type,
         outcome=outcome,
         verdict=verdict,
+        check=check,
         customer=customer,
         time_range=range,
     )

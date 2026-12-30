@@ -21,11 +21,14 @@ const RESULTS: Results = {
   payments: 5_000,
   fraud_stopped: total(5, 60_000),
   fraud_allowed: total(10, 5_000),
-  fraud_challenged: total(1, 1_00_000),
+  fraud_stopped_by_check: total(3, 30_000),
+  fraud_passed_check: total(1, 1_00_000),
+  fraud_check_unknown: total(2, 20_000),
   fraud_approved: total(4, 35_000),
   genuine: total(4_970, 20_00_000),
   genuine_stopped: total(3, 75_000),
   waiting: total(1, 25_000),
+  waiting_after_check: total(2, 1_10_000),
   stopped_by_customer: total(4, 61_000),
   stopped_by_customer_fraud: total(3, 45_000),
   half_decided_in_ms: 2.51,
@@ -92,10 +95,10 @@ test("fraud that got through leads to the payments themselves", async ({
 test("the figures are worked out as the page says", async ({ page }) => {
   await open(page);
   await expect(tile(page, "Fraud stopped")).toContainText(
-    "25%5 of 20 payments, and 30% of the money",
+    "32%8 of 25 payments, and 36% of the money",
   );
   await expect(tile(page, "Fraud that got through")).toContainText(
-    "₹1,40,000In 15 payments",
+    "₹1,60,000In 17 payments",
   );
   // 0.06% isn't zero, so it doesn't say 0%.
   await expect(tile(page, "Genuine payments stopped")).toContainText(
@@ -104,19 +107,30 @@ test("the figures are worked out as the page says", async ({ page }) => {
   await expect(tile(page, "Decision time")).toContainText("8 ms");
   await expect(tile(page, "Decision time")).toContainText("half took 2.5 ms");
   await expect(
-    page.getByText("Not counted: 1 stopped payment worth ₹25,000"),
+    page.getByText("Not counted: 1 held or blocked payment worth ₹25,000"),
   ).toBeVisible();
   await expect(
     page.getByText(
-      "Not counted: 4 payments worth ₹61,000, blocked because the customer had stopped their payments. Of these, 3 worth ₹45,000 were marked as fraud.",
+      "Not counted: 2 payments worth ₹1,10,000, stopped by the extra check, that nobody has judged yet.",
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByText(
+      "Not counted: 4 payments worth ₹61,000, which didn't go ahead because the customer had stopped their payments. Of these, 3 worth ₹45,000 were marked as fraud.",
     ),
   ).toBeVisible();
 
-  await expect(rowFor(page, "Approved by staff")).toContainText("4₹35,00017.5%");
-  await expect(rowFor(page, "Given an extra check")).toContainText(
-    "1₹1,00,00050%",
+  await expect(rowFor(page, "Approved by staff")).toContainText("4₹35,00014%");
+  await expect(rowFor(page, "Failed or didn't answer")).toContainText(
+    "3₹30,00012%",
   );
-  await expect(rowFor(page, "All fraud")).toContainText("20₹2,00,000100%");
+  await expect(rowFor(page, "Passed the extra check")).toContainText(
+    "1₹1,00,00040%",
+  );
+  await expect(rowFor(page, "Extra check without a result")).toContainText(
+    "2₹20,0008%",
+  );
+  await expect(rowFor(page, "All fraud")).toContainText("25₹2,50,000100%");
   await expect(rowFor(page, "Useful rule")).toContainText("1393175%");
   await expect(rowFor(page, "Quiet rule")).toContainText("(off)Block0000–");
 });
@@ -126,9 +140,12 @@ test("without fraud reports there is nothing to claim", async ({ page }) => {
   await open(page, {
     fraud_stopped: none,
     fraud_allowed: none,
-    fraud_challenged: none,
+    fraud_stopped_by_check: none,
+    fraud_passed_check: none,
+    fraud_check_unknown: none,
     fraud_approved: none,
     waiting: none,
+    waiting_after_check: none,
     stopped_by_customer: none,
     stopped_by_customer_fraud: none,
   });

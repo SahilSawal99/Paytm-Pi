@@ -19,6 +19,7 @@ from tests.test_dashboard_api import HELD_AMOUNT, send
 from tests.test_payment_reviews import detail, new_api_key, report
 from tests.test_payment_stops import allow, count, holding, pay, save_stop, still_waiting, stop
 from tests.test_rate_limit import Clock
+from tests.test_rule_testing import draft, run
 
 pytestmark = pytest.mark.usefixtures("seeded")
 
@@ -103,8 +104,15 @@ async def test_a_result_is_not_a_verdict(
     """Honest people mistype codes and give up too. And the decision itself never changes."""
     decision_id = await challenged(client, customer)
     before = await detail(analyst, decision_id)
-    await go_ahead(client, decision_id, result)
-    assert await detail(analyst, decision_id) == before
+    assert before.pop("extra_check") is None
+    saved = (await ended(client, decision_id, result)).json()
+    after = await detail(analyst, decision_id)
+    assert after.pop("extra_check") == {
+        "result": result,
+        "went_ahead": result == "passed",
+        "reported_at": saved["reported_at"],
+    }
+    assert after == before
     assert (before["outcome"], before["reviews"]) == ("challenge", [])
     assert await count(app, Case, customer) == 0
     # The client can still say what it was.
@@ -245,6 +253,108 @@ async def test_a_result_and_a_stop_sent_together(
         before_the_stop = datetime.fromisoformat(body["reported_at"]) < stopped_at
         assert body["go_ahead"] is before_the_stop
     assert await count(app, Transfer, customer) == sum(body["go_ahead"] for body in bodies)
+
+
+# --- What staff see ---
+
+
+async def test_transactions_can_be_filtered_by_how_the_check_ended(
+    client: AsyncClient, analyst: AsyncClient, customer: str
+) -> None:
+    await send(client, customer)  # allowed, so there was no check
+    unknown, passed, failed, silent, late = [await challenged(client, customer) for _ in range(5)]
+    await go_ahead(client, passed)
+    await go_ahead(client, failed, "failed")
+    await go_ahead(client, silent, "no_answer")
+    await stop(client, customer)
+    assert not await go_ahead(client, late)
+    await pay(client, customer)  # blocked, so there was no check here either
+
+    async def found(**params: str) -> dict[str, Any]:
+        response = await analyst.get("/api/transactions", params={"customer": customer, **params})
+        assert response.status_code == 200
+        body = response.json()
+        assert body["total"] == len(body["items"])
+        return {item["decision_id"]: item["extra_check"] for item in body["items"]}
+
+    assert list(await found(check="no_result")) == [unknown]
+    assert list(await found(check="passed")) == [passed]
+    assert list(await found(check="not_passed")) == [silent, failed]
+    assert list(await found(check="customer_stopped")) == [late]
+    # Together they are all the challenged payments, and the list says the same as the page.
+    rows = await found(outcome="challenge")
+    assert list(rows) == [late, silent, failed, passed, unknown]
+    for decision_id, check in rows.items():
+        assert (await detail(analyst, decision_id))["extra_check"] == check
+    assert (rows[late]["result"], rows[late]["went_ahead"]) == ("passed", False)
+    assert rows[unknown] is None
+    # Everything else has none.
+    everything = await found()
+    assert len(everything) == 8
+    assert {id for id, check in everything.items() if check} == {passed, failed, silent, late}
+    assert (await analyst.get("/api/transactions?check=maybe")).status_code == 422
+
+
+async def test_a_challenged_login_is_not_waiting_for_a_result(
+    client: AsyncClient, admin: AsyncClient, analyst: AsyncClient, customer: str
+) -> None:
+    """Clients report only on payments, so it would never get one."""
+    rule = {
+        "name": f"Test {customer}",
+        "category": "account_takeover",
+        "event_type": "login",
+        "condition": {"all": [{"field": "device_age_hours", "op": "gte", "value": 0}]},
+        "outcome": "challenge",
+    }
+    rule_id = (await admin.post("/api/rules", json=rule)).json()["id"]
+    try:
+        login = await send(client, customer, "login", success=True)
+    finally:
+        await admin.patch(f"/api/rules/{rule_id}/status", json={"enabled": False})
+    assert (await detail(analyst, login))["outcome"] == "challenge"
+    listed = await analyst.get(f"/api/transactions?customer={customer}&check=no_result")
+    assert listed.json()["total"] == 0
+
+
+async def test_a_rule_test_knows_what_a_check_had_stopped(
+    app: FastAPI, client: AsyncClient, admin: AsyncClient, customer: str
+) -> None:
+    amount = 7_000_003  # no other test uses it
+    high_amount = next(
+        rule["id"]
+        for rule in (await admin.get("/api/rules")).json()
+        if rule["name"] == "High amount"
+    )
+    # Without this payment's amount, nobody would have asked for a check.
+    narrower = draft(amount + 1, "challenge", rule_id=high_amount)
+    released = (await run(admin, narrower))["verdicts"]["fraud_released"]
+
+    async def fraud(result: str | None) -> None:
+        answer = await pay(client, customer, amount_paise=amount)
+        assert answer["outcome"] == "challenge"
+        if result:
+            await ended(client, answer["decision_id"], result)
+        await report(client, answer["decision_id"], "fraud")
+
+    for result in (None, "passed", "failed", "no_answer"):
+        await fraud(result)
+    honest = await pay(client, customer, amount_paise=amount)
+    await ended(client, honest["decision_id"], "failed")
+    await report(client, honest["decision_id"], "genuine")
+    late = await pay(client, customer, amount_paise=amount)
+    await stop(client, customer)
+    await ended(client, late["decision_id"], "passed")
+
+    # A hold would have stopped the two that went through. The rest had been stopped already.
+    held = await run(admin, draft(amount))
+    # The last one is left out, like others that the customer's own stop held back.
+    assert held["matched"] == 5
+    assert held["verdicts"]["fraud_stopped"] == {"payments": 2, "amount_paise": 2 * amount}
+    assert held["verdicts"]["genuine_stopped"] == {"payments": 0, "amount_paise": 0}
+    # Without the check, the two thieves who didn't pass it would have got away.
+    after = (await run(admin, narrower))["verdicts"]["fraud_released"]
+    assert after["payments"] - released["payments"] == 2
+    assert after["amount_paise"] - released["amount_paise"] == 2 * amount
 
 
 # --- Clients ---

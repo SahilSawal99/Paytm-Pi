@@ -38,7 +38,14 @@ from app.schemas.rules import (
     RuleTestVerdicts,
 )
 from app.services.time_limit import time_limit
-from app.services.verdicts import LATEST_VERDICTS, STOPPED_BY_CUSTOMER, Truth, truth
+from app.services.verdicts import (
+    CHECK_ENDED,
+    LATEST_VERDICTS,
+    STOPPED_BY_CUSTOMER,
+    CheckEnd,
+    Truth,
+    truth,
+)
 
 EXAMPLES = 10
 TIME_LIMIT_MS = 10_000
@@ -46,6 +53,7 @@ TIME_LIMIT_MS = 10_000
 OUTCOME_OF = {strength: outcome for outcome, strength in STRENGTH.items()}
 # From this strength on, a payment is stopped and opens a case.
 STOPS = STRENGTH[Outcome.HOLD]
+CHECKS = STRENGTH[Outcome.CHALLENGE]
 
 _COMPARE: dict[Operator, Callable[[ColumnElement[Any], Decimal], ColumnElement[bool]]] = {
     Operator.LT: lambda fact, value: fact < value,
@@ -74,6 +82,7 @@ async def _replay(session: AsyncSession, rule: RuleTestRequest) -> RuleTestRespo
             Event.customer_id,
             Event.amount_paise,
             truth().label("truth"),
+            CHECK_ENDED[CheckEnd.NOT_PASSED].label("not_passed"),
             _has_facts(rule.condition).label("usable"),
             matched.label("matched"),
             before.label("before"),
@@ -89,7 +98,14 @@ async def _replay(session: AsyncSession, rule: RuleTestRequest) -> RuleTestRespo
     # Materialized, so the rule is checked once per event in each query below.
     replay = query.cte("replay").prefix_with("MATERIALIZED")
 
-    same = (replay.c.usable, replay.c.before, replay.c.after, replay.c.matched, replay.c.truth)
+    same = (
+        replay.c.usable,
+        replay.c.before,
+        replay.c.after,
+        replay.c.matched,
+        replay.c.truth,
+        replay.c.not_passed,
+    )
     groups = (
         await session.execute(
             select(
@@ -161,8 +177,8 @@ def _verdicts(groups: Iterable[Any]) -> RuleTestVerdicts:
             row
             for row in groups
             if row.truth == value
-            and (row.before >= STOPS) == stopped_before
-            and (row.after >= STOPS) == stopped_after
+            and _stops(row.before, row) == stopped_before
+            and _stops(row.after, row) == stopped_after
         ]
         return PaymentTotal(
             payments=sum(row.events for row in rows),
@@ -177,6 +193,12 @@ def _verdicts(groups: Iterable[Any]) -> RuleTestVerdicts:
         genuine_stopped=total(Truth.GENUINE, stopped_before=False, stopped_after=True),
         fraud_released=total(Truth.FRAUD, stopped_before=True, stopped_after=False),
     )
+
+
+def _stops(strength: int, row: Any) -> bool:
+    """An extra check stops a payment only if one took place and wasn't passed. Nobody knows how
+    one that never happened would have ended."""
+    return bool(strength >= STOPS or (strength == CHECKS and row.not_passed))
 
 
 def matches_sql(group: ConditionGroup) -> ColumnElement[bool]:

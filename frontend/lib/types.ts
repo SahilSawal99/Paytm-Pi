@@ -8,6 +8,7 @@ export type RuleCategory =
   "account_takeover" | "promo_abuse" | "transaction_fraud" | "mule_account";
 export type AccountVerdict = "mule" | "cleared";
 export type PaymentVerdict = "fraud" | "genuine";
+export type CheckResult = "passed" | "failed" | "no_answer";
 export type Operator = "lt" | "lte" | "gt" | "gte" | "eq" | "ne";
 export type Unit = "paise" | "hours" | "count" | "percent" | "times" | "yes_no";
 
@@ -35,8 +36,12 @@ export type Results = {
   payments: number;
   /** Held or blocked, and not approved later. */
   fraud_stopped: PaymentTotal;
-  /** The other three got through. */
-  fraud_challenged: PaymentTotal;
+  /** Challenged, and the customer failed the extra check or didn't answer. */
+  fraud_stopped_by_check: PaymentTotal;
+  /** The others got through. */
+  fraud_passed_check: PaymentTotal;
+  /** The client hasn't said how the check ended. */
+  fraud_check_unknown: PaymentTotal;
   fraud_allowed: PaymentTotal;
   fraud_approved: PaymentTotal;
   /** Includes payments that went through and that nobody reported. */
@@ -44,7 +49,9 @@ export type Results = {
   genuine_stopped: PaymentTotal;
   /** Held or blocked, and nobody has said what they were. Not counted above. */
   waiting: PaymentTotal;
-  /** Blocked because the customer had stopped their payments. Not counted above. */
+  /** The same for those that the extra check stopped. They have no case. */
+  waiting_after_check: PaymentTotal;
+  /** Didn't go ahead because the customer had stopped their payments. Not counted above. */
   stopped_by_customer: PaymentTotal;
   /** The part of it that was marked as fraud. */
   stopped_by_customer_fraud: PaymentTotal;
@@ -62,6 +69,13 @@ export type Results = {
   }[];
 };
 
+export type ExtraCheck = {
+  result: CheckResult;
+  /** No if the customer had stopped their payments by then, even if the check was passed. */
+  went_ahead: boolean;
+  reported_at: string;
+};
+
 export type TransactionSummary = {
   decision_id: string;
   type: EventType;
@@ -72,6 +86,8 @@ export type TransactionSummary = {
   received_at: string;
   /** Null when nobody has said whether it was fraud. */
   verdict: PaymentVerdict | null;
+  /** Null until the client says how it ended. Only challenged payments can have one. */
+  extra_check: ExtraCheck | null;
 };
 
 export type TransactionDetail = TransactionSummary & {

@@ -159,7 +159,7 @@ test("Results keeps payments blocked by a stop apart", async ({
 
   await signInAs(page, "analyst");
   await page.goto("/results?range=24h");
-  const line = page.getByText(/blocked because the customer had stopped/);
+  const line = page.getByText(/because the customer had stopped their payments/);
   await expect(line).toContainText(/marked as fraud/);
   await line.getByRole("link").click();
   await expect(page).toHaveURL("/accounts?show=stopped");

@@ -3,13 +3,24 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Case, Customer, Decision, Device, Event, PaymentReview, Transfer, User
+from app.models import (
+    Case,
+    Customer,
+    Decision,
+    Device,
+    Event,
+    ExtraCheck,
+    PaymentReview,
+    Transfer,
+    User,
+)
 from app.models.enums import EventType, Outcome, PaymentVerdict
 from app.rules.fields import RULE_FIELDS
 from app.schemas.common import Page, PageParams, TimeRange
 from app.schemas.dashboard import (
     CaseLink,
     DetailedReason,
+    ExtraCheckResponse,
     Fact,
     PaymentReviewResponse,
     TransactionDetail,
@@ -18,7 +29,13 @@ from app.schemas.dashboard import (
 )
 from app.services.accounts import WINDOW, times
 from app.services.usual_payments import HISTORY, earlier_payments
-from app.services.verdicts import LATEST_VERDICTS, latest_verdict, marked_as_fraud
+from app.services.verdicts import (
+    CHECK_ENDED,
+    LATEST_VERDICTS,
+    CheckEnd,
+    latest_verdict,
+    marked_as_fraud,
+)
 
 
 class TransactionNotFoundError(Exception):
@@ -32,6 +49,7 @@ async def list_transactions(
     type: EventType | None,
     outcome: Outcome | None,
     verdict: PaymentVerdict | None,
+    check: CheckEnd | None,
     customer: str | None,
     time_range: TimeRange,
 ) -> Page[TransactionSummary]:
@@ -43,10 +61,12 @@ async def list_transactions(
             Device.external_ref,
             # Looked up row by row, so the first pages need only a few lookups.
             latest_verdict(Decision.id),
+            ExtraCheck,
         )
         .join(Event, Event.id == Decision.event_id)
         .join(Customer, Customer.id == Event.customer_id)
         .join(Device, Device.id == Event.device_id)
+        .outerjoin(ExtraCheck, ExtraCheck.decision_id == Decision.id)
     )
     if type:
         query = query.where(Event.type == type)
@@ -58,6 +78,8 @@ async def list_transactions(
                 select(LATEST_VERDICTS.c.decision_id).where(LATEST_VERDICTS.c.verdict == verdict)
             )
         )
+    if check:
+        query = query.where(CHECK_ENDED[check])
     if customer:
         query = query.where(Customer.external_ref.startswith(customer, autoescape=True))
     if time_range.length:
@@ -80,8 +102,9 @@ async def list_transactions(
                 amount_paise=event.amount_paise,
                 received_at=event.received_at,
                 verdict=current,
+                extra_check=_extra_check(ended),
             )
-            for decision, event, customer_ref, device_ref, current in rows
+            for decision, event, customer_ref, device_ref, current, ended in rows
         ],
         total=total or 0,
         page=page.page,
@@ -92,17 +115,18 @@ async def list_transactions(
 async def get_transaction(session: AsyncSession, decision_id: UUID) -> TransactionDetail:
     row = (
         await session.execute(
-            select(Decision, Event, Customer.external_ref, Device.external_ref, Case)
+            select(Decision, Event, Customer.external_ref, Device.external_ref, Case, ExtraCheck)
             .join(Event, Event.id == Decision.event_id)
             .join(Customer, Customer.id == Event.customer_id)
             .join(Device, Device.id == Event.device_id)
             .outerjoin(Case, Case.decision_id == Decision.id)
+            .outerjoin(ExtraCheck, ExtraCheck.decision_id == Decision.id)
             .where(Decision.id == decision_id)
         )
     ).one_or_none()
     if row is None:
         raise TransactionNotFoundError
-    decision, event, customer_ref, device_ref, case = row
+    decision, event, customer_ref, device_ref, case, ended = row
     reviews = [
         PaymentReviewResponse(
             verdict=review.verdict,
@@ -142,7 +166,16 @@ async def get_transaction(session: AsyncSession, decision_id: UUID) -> Transacti
         usual=await _usual_payments(session, event, customer_ref),
         case=CaseLink(id=case.id, status=case.status) if case else None,
         verdict=reviews[0].verdict if reviews else None,
+        extra_check=_extra_check(ended),
         reviews=reviews,
+    )
+
+
+def _extra_check(check: ExtraCheck | None) -> ExtraCheckResponse | None:
+    if check is None:
+        return None
+    return ExtraCheckResponse(
+        result=check.result, went_ahead=check.went_ahead, reported_at=check.created_at
     )
 
 

@@ -76,7 +76,7 @@ export function ResultsView() {
           ) : (
             <div className="space-y-4">
               <Figures results={results} />
-              <NotCounted results={results} />
+              <NotCounted results={results} range={range} />
               <Fraud results={results} range={range} />
               <Rules rules={results.rules} />
               <Limits />
@@ -93,15 +93,26 @@ const add = (...totals: PaymentTotal[]): PaymentTotal => ({
   amount_paise: totals.reduce((sum, total) => sum + total.amount_paise, 0),
 });
 
+const stoppedFraud = (results: Results) =>
+  add(results.fraud_stopped, results.fraud_stopped_by_check);
+
 const gotThrough = (results: Results) =>
   add(
     results.fraud_allowed,
-    results.fraud_challenged,
+    results.fraud_passed_check,
+    results.fraud_check_unknown,
     results.fraud_approved,
   );
 
+/** The payments behind a figure. */
+const listOf = (range: string, filters: Record<string, string>) =>
+  withQuery("/transactions", {
+    ...filters,
+    range: range === "all" ? "" : range,
+  });
+
 function Figures({ results }: { results: Results }) {
-  const stopped = results.fraud_stopped;
+  const stopped = stoppedFraud(results);
   const missed = gotThrough(results);
   const fraud = add(stopped, missed);
   const { genuine, genuine_stopped } = results;
@@ -140,25 +151,46 @@ function Figures({ results }: { results: Results }) {
   );
 }
 
-function NotCounted({ results }: { results: Results }) {
-  const { waiting, stopped_by_customer, stopped_by_customer_fraud } = results;
-  if (waiting.payments + stopped_by_customer.payments === 0) return null;
+function NotCounted({ results, range }: { results: Results; range: string }) {
+  const {
+    waiting,
+    waiting_after_check,
+    stopped_by_customer,
+    stopped_by_customer_fraud,
+  } = results;
+  if (
+    add(waiting, waiting_after_check, stopped_by_customer).payments === 0
+  )
+    return null;
   return (
     <div className="space-y-1 text-sm text-muted-foreground">
       {waiting.payments > 0 && (
         <p>
-          Not counted: {formatCount(waiting.payments, "stopped payment")} worth{" "}
-          {formatPaise(waiting.amount_paise)} that nobody has judged yet.{" "}
+          Not counted: {formatCount(waiting.payments, "held or blocked payment")}{" "}
+          worth {formatPaise(waiting.amount_paise)} that nobody has judged yet.{" "}
           <Link href="/cases" className="text-link hover:underline">
             Review cases
+          </Link>
+        </p>
+      )}
+      {waiting_after_check.payments > 0 && (
+        <p>
+          Not counted: {formatCount(waiting_after_check.payments, "payment")}{" "}
+          worth {formatPaise(waiting_after_check.amount_paise)}, stopped by the
+          extra check, that nobody has judged yet.{" "}
+          <Link
+            href={listOf(range, { check: "not_passed" })}
+            className="text-link hover:underline"
+          >
+            See payments stopped by the check
           </Link>
         </p>
       )}
       {stopped_by_customer.payments > 0 && (
         <p>
           Not counted: {formatCount(stopped_by_customer.payments, "payment")}{" "}
-          worth {formatPaise(stopped_by_customer.amount_paise)}, blocked because
-          the customer had stopped their payments.{" "}
+          worth {formatPaise(stopped_by_customer.amount_paise)}, which
+          didn&apos;t go ahead because the customer had stopped their payments.{" "}
           {stopped_by_customer_fraud.payments > 0 &&
             `Of these, ${formatNumber(stopped_by_customer_fraud.payments)} worth ${formatPaise(stopped_by_customer_fraud.amount_paise)} ${stopped_by_customer_fraud.payments === 1 ? "was" : "were"} marked as fraud. `}
           <Link
@@ -174,13 +206,9 @@ function NotCounted({ results }: { results: Results }) {
 }
 
 function Fraud({ results, range }: { results: Results; range: string }) {
-  const fraud = add(results.fraud_stopped, gotThrough(results));
-  const listOf = (outcome: string) =>
-    withQuery("/transactions", {
-      verdict: "fraud",
-      outcome,
-      range: range === "all" ? "" : range,
-    });
+  const fraud = add(stoppedFraud(results), gotThrough(results));
+  const fraudOf = (filter: Record<string, string>) =>
+    listOf(range, { verdict: "fraud", ...filter });
   const rows: {
     label: string;
     detail: string;
@@ -188,25 +216,38 @@ function Fraud({ results, range }: { results: Results; range: string }) {
     href?: string;
   }[] = [
     {
-      label: "Stopped",
-      detail: "Held or blocked, and not approved later",
+      label: "Held or blocked",
+      detail: "Stopped, and not approved later",
       total: results.fraud_stopped,
     },
     {
-      label: "Allowed",
-      detail: "No rule matched",
-      total: results.fraud_allowed,
-      href: listOf("allow"),
+      label: "Failed or didn't answer the extra check",
+      detail: "Stopped, because the payment didn't go ahead",
+      total: results.fraud_stopped_by_check,
+      href: fraudOf({ check: "not_passed" }),
     },
     {
-      label: "Given an extra check",
-      detail: "Counts as got through, because clients don't report how it ended",
-      total: results.fraud_challenged,
-      href: listOf("challenge"),
+      label: "Allowed",
+      detail: "Got through, because no rule matched",
+      total: results.fraud_allowed,
+      href: fraudOf({ outcome: "allow" }),
+    },
+    {
+      label: "Passed the extra check",
+      detail: "Got through",
+      total: results.fraud_passed_check,
+      href: fraudOf({ check: "passed" }),
+    },
+    {
+      label: "Extra check without a result",
+      detail:
+        "Counts as got through, because the client didn't say how it ended",
+      total: results.fraud_check_unknown,
+      href: fraudOf({ check: "no_result" }),
     },
     {
       label: "Approved by staff",
-      detail: "Held or blocked, then let through in its case",
+      detail: "Got through: held or blocked at first, then approved in its case",
       total: results.fraud_approved,
     },
   ];
@@ -366,6 +407,11 @@ function Limits() {
           </li>
           <li>
             Money that a mule passes on is counted each time it moves.
+          </li>
+          <li>
+            How an extra check ended is what the client says. Honest customers
+            fail or give up too, so those payments count only once someone says
+            what they were.
           </li>
           <li>
             Only payments have verdicts, so rules that check promos, logins or
