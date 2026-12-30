@@ -203,20 +203,20 @@ cd backend
 uv run python -m tests.speed
 ```
 
-Results on a laptop with other apps open, before and after mule detection was added. The
-target is 99% of decisions in under 50 ms.
+Results on a laptop with other apps open. The target is 99% of decisions in under 50 ms.
 
-| Payments | Half took under, before → after | 99% took under, before → after |
+| Payments | Half took under | 99% took under |
 | --- | --- | --- |
-| Ordinary, one at a time | 5.3 → 6.1 ms | 9.8 → 12.7 ms |
-| Ordinary, 10 at once | 20.6 → 25.9 ms | 43.8 → 51.9 ms |
-| Customers paying the busy shop | 5.2 → 6.3 ms | 10.7 → 18.5 ms |
-| The busy shop paying a supplier | 5.8 → 28.4 ms | 12.6 → 55.5 ms |
+| Ordinary, one at a time | 5.3 ms | 9.2 ms |
+| Ordinary, 10 at once | 19.5 ms | 30.8 ms |
+| Customers paying the busy shop | 5.4 ms | 7.9 ms |
+| The busy shop paying a supplier | 16.9 ms | 23.5 ms |
 
-Two of the four now miss the target slightly. The 99% figures also vary a lot between runs:
-10 at once ranged from 43 to 114 ms before and from 46 to 99 ms after. A payment by an account
-takes longer the more payments that account received in the last 24 hours, because they are
-added up each time.
+These are the middle of three runs. The 99% figures vary: 10 at once ranged from 30 to 41 ms.
+A payment by an account takes longer the more payments that account received in the last 24
+hours, because they are added up each time.
+
+The API keeps up to 20 database connections open. Requests beyond that wait for a free one.
 
 ## Folders
 

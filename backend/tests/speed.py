@@ -167,7 +167,7 @@ async def run(settings: Settings) -> None:
                 "Ordinary customers, 10 at once": ([(p, "c1") for p in payers[1000:4000]], 10),
                 "Customers paying the busy shop": ([(p, "shop") for p in payers[4000:]], 1),
                 # Blocked after the tenth, but only once everything has been looked up as usual.
-                "The busy shop paying a supplier": ([("shop", "supplier")] * 100, 1),
+                "The busy shop paying a supplier": ([("shop", "supplier")] * 300, 1),
             }
             for name, (payments, at_once) in phases.items():
                 results.setdefault(name, []).append(await measure(client, payments, at_once))
