@@ -7,20 +7,14 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 from app.models.enums import EventType, Outcome, RuleCategory
 from app.rules.conditions import ConditionGroup, Operator
 from app.rules.fields import RULE_FIELDS, FieldName
+from app.schemas.common import TimeRange
 
 
-class RuleContent(BaseModel):
-    """What an admin can edit."""
+class RuleLogic(BaseModel):
+    """The part of a rule that decides."""
 
     model_config = ConfigDict(extra="forbid")
 
-    name: Annotated[
-        str,
-        StringConstraints(
-            strip_whitespace=True, min_length=1, max_length=100, pattern=r"^[^\x00-\x1F\x7F]*$"
-        ),
-    ]
-    category: RuleCategory
     event_type: EventType
     condition: ConditionGroup
     # Allow is what happens when nothing matches. As a rule it could never win.
@@ -32,6 +26,18 @@ class RuleContent(BaseModel):
             if self.event_type not in RULE_FIELDS[condition.field].event_types:
                 raise ValueError(f"{condition.field} is not available for {self.event_type} events")
         return self
+
+
+class RuleContent(RuleLogic):
+    """What an admin can edit."""
+
+    name: Annotated[
+        str,
+        StringConstraints(
+            strip_whitespace=True, min_length=1, max_length=100, pattern=r"^[^\x00-\x1F\x7F]*$"
+        ),
+    ]
+    category: RuleCategory
 
 
 class RuleCreate(RuleContent):
@@ -47,6 +53,43 @@ class RuleStatusUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     enabled: bool
+
+
+class RuleTestRequest(RuleLogic):
+    # The saved rule this would replace. Leave out for a new rule.
+    rule_id: UUID | None = None
+    range: TimeRange = TimeRange.WEEK
+
+
+class OutcomeChange(BaseModel):
+    before: Outcome
+    after: Outcome
+    events: int
+    amount_paise: int
+
+
+class RuleTestExample(BaseModel):
+    decision_id: UUID
+    customer_id: str
+    amount_paise: int | None
+    received_at: datetime
+    before: Outcome
+    after: Outcome
+
+
+class RuleTestResponse(BaseModel):
+    """What a rule would have done, compared with the decisions made at the time."""
+
+    checked: int
+    matched: int
+    changed: int
+    # Payments that would have been held or blocked, minus those that were.
+    case_change: int
+    # How staff judged the matching payments they have reviewed.
+    matched_approved: int
+    matched_rejected: int
+    changes: list[OutcomeChange]
+    examples: list[RuleTestExample]
 
 
 class RuleResponse(BaseModel):

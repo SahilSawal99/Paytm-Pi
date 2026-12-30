@@ -113,3 +113,33 @@ export type AuditEntry = {
   details: Record<string, unknown>;
   ip: string | null;
 };
+
+/** What decides, without the name. Sent when saving and when testing. */
+export type RuleLogic = {
+  event_type: string;
+  outcome: string;
+  condition: Record<string, unknown>;
+};
+
+export type RuleTestResult = {
+  checked: number;
+  matched: number;
+  changed: number;
+  case_change: number;
+  matched_approved: number;
+  matched_rejected: number;
+  changes: {
+    before: Outcome;
+    after: Outcome;
+    events: number;
+    amount_paise: number;
+  }[];
+  examples: {
+    decision_id: string;
+    customer_id: string;
+    amount_paise: number | null;
+    received_at: string;
+    before: Outcome;
+    after: Outcome;
+  }[];
+};

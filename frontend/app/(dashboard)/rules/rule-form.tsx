@@ -30,7 +30,16 @@ import {
   OUTCOMES,
   RULE_CATEGORIES,
 } from "@/lib/labels";
-import type { Operator, Rule, RuleField, RuleFields, Unit } from "@/lib/types";
+import type {
+  Operator,
+  Rule,
+  RuleField,
+  RuleFields,
+  RuleLogic,
+  Unit,
+} from "@/lib/types";
+
+import { RuleTest } from "./rule-test";
 
 const MAX_CONDITIONS = 10;
 // "Allow" is what happens when no rule matches, so it isn't offered here.
@@ -138,6 +147,7 @@ export function RuleForm({
     getValues,
     setValue,
     setError,
+    trigger,
     formState: { errors, isSubmitting },
   } = useForm<RuleValues>({
     resolver: zodResolver(schema),
@@ -146,6 +156,10 @@ export function RuleForm({
   const conditions = useFieldArray({ control, name: "conditions" });
   const eventType = useWatch({ control, name: "event_type" });
   const watched = useWatch({ control, name: "conditions" });
+  const tested = useWatch({
+    control,
+    name: ["event_type", "outcome", "match", "conditions"],
+  });
 
   const fieldsFor = (type: string) =>
     options.fields.filter((field) =>
@@ -167,10 +181,8 @@ export function RuleForm({
     });
   }
 
-  async function onSubmit(values: RuleValues) {
-    const body = {
-      name: values.name,
-      category: values.category,
+  function toLogic(values: RuleValues): RuleLogic {
+    return {
       event_type: values.event_type,
       outcome: values.outcome,
       condition: {
@@ -180,6 +192,14 @@ export function RuleForm({
           value: parseValue(value, unitOf(field)),
         })),
       },
+    };
+  }
+
+  async function onSubmit(values: RuleValues) {
+    const body = {
+      name: values.name,
+      category: values.category,
+      ...toLogic(values),
     };
     try {
       if (rule) {
@@ -204,6 +224,7 @@ export function RuleForm({
   }
 
   return (
+    <div className="space-y-4">
     <Card className="max-w-3xl">
       <CardContent>
         <form onSubmit={handleSubmit(onSubmit)} noValidate>
@@ -353,7 +374,7 @@ export function RuleForm({
                   Turn this rule on when it&apos;s saved
                 </label>
                 <FieldDescription>
-                  Rules that are on affect the very next event.
+                  Rules that are on affect the very next event. You can test this one below first.
                 </FieldDescription>
               </Field>
             )}
@@ -377,6 +398,15 @@ export function RuleForm({
         </form>
       </CardContent>
     </Card>
+      <RuleTest
+        ruleId={rule?.id}
+        current={JSON.stringify(tested)}
+        // A name isn't needed to test, so only the conditions are checked.
+        getLogic={async () =>
+          (await trigger("conditions")) ? toLogic(getValues()) : null
+        }
+      />
+    </div>
   );
 }
 

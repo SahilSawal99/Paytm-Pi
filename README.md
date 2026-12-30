@@ -80,6 +80,18 @@ they were attacked in an earlier run.
 | Rules | Admins create, edit and turn rules on or off. Analysts can read them |
 | Audit log | Sign-ins, rule changes and case actions. Admins only |
 
+## Test a rule before turning it on
+
+Open a rule, or start a new one, and choose **Run test**. RiskShield replays the rule on past
+events and shows how many would match, which decisions would change, how many cases that adds,
+and how staff judged the matching payments they have reviewed. Nothing live changes.
+
+To watch a rule on new traffic first, save it switched off and test it again later. Every
+decision stores the facts the rules saw, so the result is what the rule would have decided.
+
+Each test compares one rule with the decisions made at the time. It can't show how
+customers or fraudsters would have reacted.
+
 ## Ask for a decision yourself
 
 From the repository root:

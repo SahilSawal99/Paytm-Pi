@@ -6,8 +6,13 @@ from app.models.enums import Outcome
 from app.rules.conditions import ConditionGroup
 from app.rules.fields import RULE_FIELDS, Facts
 
-# Strongest first.
-STRENGTH = [Outcome.BLOCK, Outcome.HOLD, Outcome.CHALLENGE, Outcome.ALLOW]
+# Weakest first, so a higher number wins.
+STRENGTH = {
+    Outcome.ALLOW: 0,
+    Outcome.CHALLENGE: 1,
+    Outcome.HOLD: 2,
+    Outcome.BLOCK: 3,
+}
 
 
 class Verdict(NamedTuple):
@@ -33,5 +38,5 @@ def evaluate(rules: Iterable[Rule], facts: Facts) -> Verdict:
                     "message": message[0].upper() + message[1:],
                 }
             )
-    reasons.sort(key=lambda reason: STRENGTH.index(Outcome(reason["outcome"])))
+    reasons.sort(key=lambda reason: STRENGTH[Outcome(reason["outcome"])], reverse=True)
     return Verdict(Outcome(reasons[0]["outcome"]) if reasons else Outcome.ALLOW, reasons)

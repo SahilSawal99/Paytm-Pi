@@ -15,9 +15,12 @@ from app.schemas.rules import (
     RuleFieldsResponse,
     RuleResponse,
     RuleStatusUpdate,
+    RuleTestRequest,
+    RuleTestResponse,
     RuleUpdate,
 )
 from app.services import rules as service
+from app.services.rule_testing import RuleTestTooSlowError, run_rule_test
 
 router = APIRouter(tags=["rules"])
 
@@ -73,6 +76,24 @@ async def create_rule(
         return await service.create_rule(session, request, admin, body)
     except service.RuleNameTakenError:
         _name_taken()
+
+
+@router.post("/rules/test")
+async def test_rule(
+    body: RuleTestRequest, user: CurrentUser, session: SessionDep
+) -> RuleTestResponse:
+    """Replay a draft or saved rule on past events. Changes nothing."""
+    try:
+        if body.rule_id:
+            await service.get_rule(session, body.rule_id)
+        return await run_rule_test(session, body)
+    except service.RuleNotFoundError:
+        _not_found()
+    except RuleTestTooSlowError:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "This test took too long. Please choose a shorter time range.",
+        ) from None
 
 
 @router.put("/rules/{rule_id}", response_model=RuleResponse, response_model_exclude_none=True)
