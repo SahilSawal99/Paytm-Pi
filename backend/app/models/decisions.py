@@ -38,9 +38,13 @@ class ExtraCheck(Base):
     __table_args__ = (
         CheckConstraint(one_of("result", CheckResult), name="result"),
         CheckConstraint("result = 'passed' OR NOT went_ahead", name="went_ahead"),
+        # Finds a customer's recent ones, for each payment they make.
+        Index(None, "customer_id", "created_at"),
     )
 
     decision_id: Mapped[UUID] = mapped_column(ForeignKey("decisions.id"), primary_key=True)
+    # The one who made the payment. Repeated here, because finding it takes two more tables.
+    customer_id: Mapped[UUID] = mapped_column(ForeignKey("customers.id"))
     result: Mapped[str] = mapped_column(String(20))
     # No if the customer stopped their payments during the check, even if it was passed.
     went_ahead: Mapped[bool]

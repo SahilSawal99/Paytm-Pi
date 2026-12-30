@@ -11,6 +11,7 @@ from app.schemas.common import Page, PageParams
 from app.schemas.dashboard import CaseDetail, CaseNoteResponse, CaseSummary
 from app.services import audit
 from app.services.accounts import payments_stopped, record_approved_transfer
+from app.services.extra_checks import clear_checks
 from app.services.payment_reviews import record_case_verdict
 from app.services.payment_stops import require_payments_allowed
 from app.services.transactions import get_transaction
@@ -122,6 +123,8 @@ async def resolve_case(
     if status == CaseStatus.APPROVED:
         await require_payments_allowed(session, resolved.decision_id)
         await record_approved_transfer(session, resolved.decision_id)
+        # Otherwise their next payment would be held again, for the same reason.
+        await clear_checks(session, resolved.decision_id)
     record_case_verdict(session, resolved)
 
     case = await get_case(session, case_id)

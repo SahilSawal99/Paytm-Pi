@@ -319,6 +319,7 @@ async def test_decision_keeps_the_facts_and_rule_version_it_used(sender: Sender)
         "sent_to_new_payees_24h_paise": 20_000 * RUPEE,
         "times_largest_payment_90d": 0,
         "earlier_payments_90d": 0,
+        "checks_not_passed_24h": 0,
     }
     assert decision.reasons[0]["rule_version"] == 1
     assert str(event.ip) == "203.0.113.7"

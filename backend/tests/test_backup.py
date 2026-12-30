@@ -12,6 +12,7 @@ import asyncpg
 import pytest
 from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from alembic import command
@@ -21,7 +22,7 @@ from app.core.config import Settings
 from app.core.migrations import alembic_config
 from app.core.security import hash_password
 from app.main import create_app
-from app.models import ExtraCheck, User
+from app.models import Customer, ExtraCheck, User
 from app.restore import Restored, Summary, comparison, restore
 from app.rules.counters import COUNTING_SINCE_KEY
 from app.seed import seed_api_key, seed_rules
@@ -181,8 +182,14 @@ async def use_every_table(settings: Settings) -> None:
             assert reported.status_code == stopped.status_code == 200
         # Added directly, because a payment from a device this new is held instead of challenged.
         async with AsyncSession(app.state.engine) as session, session.begin():
+            payer = select(Customer.id).where(Customer.external_ref == "cust_a").scalar_subquery()
             session.add(
-                ExtraCheck(decision_id=allowed["decision_id"], result="passed", went_ahead=True)
+                ExtraCheck(
+                    decision_id=allowed["decision_id"],
+                    customer_id=payer,
+                    result="passed",
+                    went_ahead=True,
+                )
             )
 
 

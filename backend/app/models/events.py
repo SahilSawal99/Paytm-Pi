@@ -23,6 +23,9 @@ class Customer(Base):
     id: Mapped[UuidPk]
     external_ref: Mapped[str] = mapped_column(String(100), unique=True)
     created_at: Mapped[CreatedAt]
+    # When they last passed an extra check, or staff last approved a payment of theirs. Checks
+    # they didn't pass before that no longer count against them.
+    checks_cleared_at: Mapped[datetime | None]
 
 
 class Device(Base):

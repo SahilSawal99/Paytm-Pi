@@ -6,8 +6,17 @@ from fastapi import Request
 from sqlalchemy import DateTime, Select, String, Uuid, bindparam, exists, func, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import AccountReview, Customer, Decision, Event, PaymentStop, Transfer, User
-from app.models.enums import AccountVerdict, Outcome
+from app.models import (
+    AccountReview,
+    Customer,
+    Decision,
+    Event,
+    ExtraCheck,
+    PaymentStop,
+    Transfer,
+    User,
+)
+from app.models.enums import AccountVerdict, CheckResult, Outcome
 from app.rules.fields import Facts, FieldName
 from app.schemas.accounts import AccountReviewResponse
 from app.services import audit
@@ -116,6 +125,20 @@ def payments_stopped(customer_id: Any) -> Select[bool]:
     )
 
 
+def checks_not_passed(customer_id: Any, since: Any) -> Select[int]:
+    """How many extra checks the customer failed or didn't answer, unless they were cleared since.
+
+    See clear_checks in extra_checks.py.
+    """
+    cleared_at = select(Customer.checks_cleared_at).where(Customer.id == customer_id)
+    return select(func.count()).where(
+        ExtraCheck.customer_id == customer_id,
+        ExtraCheck.result != CheckResult.PASSED,
+        # Ignores the second one while it is empty.
+        ExtraCheck.created_at > func.greatest(since, cleared_at.scalar_subquery()),
+    )
+
+
 def _about_accounts(
     customer_id: Any, payer: Any, payee: Any, since: Any, history_start: Any
 ) -> Select[*tuple[Any, ...]]:
@@ -143,6 +166,7 @@ def _about_accounts(
         current_verdict(payer).scalar_subquery().label("payer"),
         current_verdict(payee).scalar_subquery().label("payee"),
         payments_stopped(customer_id).scalar_subquery().label("stopped"),
+        checks_not_passed(customer_id, since).scalar_subquery().label("checks_not_passed"),
         is_known_payee(payer, payee, since).label("known_payee"),
         sent_to_new_payees(payer, since).label("sent_to_new_payees"),
         usual.c.payments.label("earlier_payments"),
@@ -165,8 +189,8 @@ async def look_up_accounts(
 ) -> tuple[Facts, bool]:
     """How money has flowed through the payer's account, and what staff decided about it.
 
-    Also how this payment compares with what is usual for the payer. And whether the payer's
-    payments are stopped, which isn't a fact for rules.
+    Also how this payment compares with what is usual for the payer, and how their extra checks
+    ended. And whether the payer's payments are stopped, which isn't a fact for rules.
     """
     row = (
         await session.execute(
@@ -201,6 +225,7 @@ async def look_up_accounts(
         FieldName.SENT_TO_NEW_PAYEES_24H_PAISE: to_new_payees_paise,
         FieldName.TIMES_LARGEST_PAYMENT_90D: times(to_new_payees_paise, row.largest_payment or 0),
         FieldName.EARLIER_PAYMENTS_90D: row.earlier_payments,
+        FieldName.CHECKS_NOT_PASSED_24H: row.checks_not_passed,
     }
     return facts, bool(row.stopped)
 

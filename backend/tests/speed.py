@@ -38,7 +38,7 @@ ROUNDS = 3
 KEY = "speed-test-key-speed-test-key-speed-test"
 
 # 200,000 payments between 20,000 customers over 30 days, then one from each of 50,000 people to a
-# busy shop today.
+# busy shop today. One in 20 had an extra check that wasn't passed, far more than in real life.
 HISTORY = [
     "INSERT INTO devices (external_ref) VALUES ('old_device')",
     "INSERT INTO customers (external_ref) SELECT 'c' || n FROM generate_series(1, 20000) n",
@@ -62,13 +62,20 @@ HISTORY = [
     """,
     """
     INSERT INTO decisions (event_id, outcome, reasons, facts, latency_ms, created_at)
-    SELECT id, 'allow', '[]', '{}', 1, received_at FROM events ORDER BY received_at
+    SELECT id, CASE WHEN row_number() OVER (ORDER BY received_at) % 20 = 0 THEN 'challenge'
+           ELSE 'allow' END, '[]', '{}', 1, received_at
+    FROM events ORDER BY received_at
+    """,
+    """
+    INSERT INTO extra_checks (decision_id, customer_id, result, went_ahead, created_at)
+    SELECT d.id, e.customer_id, 'failed', false, e.received_at
+    FROM decisions d JOIN events e ON e.id = d.event_id WHERE d.outcome = 'challenge'
     """,
     """
     INSERT INTO transfers (decision_id, payer_ref, payee_ref, amount_paise, moved_at)
     SELECT d.id, c.external_ref, e.payee_ref, e.amount_paise, e.received_at
     FROM decisions d JOIN events e ON e.id = d.event_id JOIN customers c ON c.id = e.customer_id
-    WHERE c.external_ref <> e.payee_ref
+    WHERE c.external_ref <> e.payee_ref AND d.outcome = 'allow'
     ORDER BY e.received_at
     """,
 ]

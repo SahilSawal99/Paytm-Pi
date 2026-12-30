@@ -24,6 +24,7 @@ class FieldName(StrEnum):
     SENT_TO_NEW_PAYEES_24H_PAISE = "sent_to_new_payees_24h_paise"
     TIMES_LARGEST_PAYMENT_90D = "times_largest_payment_90d"
     EARLIER_PAYMENTS_90D = "earlier_payments_90d"
+    CHECKS_NOT_PASSED_24H = "checks_not_passed_24h"
 
 
 # Yes or no facts are 1 or 0.
@@ -141,6 +142,12 @@ RULE_FIELDS: dict[FieldName, RuleField] = {
         label="Customer's payments in 90 days, before the last 24 hours",
         unit="count",
         describe=lambda value: f"{_plural(value, 'earlier payment')} in 90 days",
+        event_types=PAYMENTS_ONLY,
+    ),
+    FieldName.CHECKS_NOT_PASSED_24H: RuleField(
+        label="Customer's extra checks not passed in the last 24 hours",
+        unit="count",
+        describe=lambda value: f"{_plural(value, 'extra check')} not passed in 24 hours",
         event_types=PAYMENTS_ONLY,
     ),
 }

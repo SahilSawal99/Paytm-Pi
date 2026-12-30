@@ -2,6 +2,7 @@ import { expect, type Page, test } from "@playwright/test";
 
 import {
   endCheck,
+  newCustomer,
   reportPayment,
   rowFor,
   sendPayment,
@@ -41,7 +42,15 @@ test("a payment's page shows how its extra check ended", async ({
   // It says nothing about who was paying.
   await expect(page.getByText("Nobody has said yet.")).toBeVisible();
 
-  const allowed = await sendPayment(request, WATCHED, 100, GARAGE);
+  // Now a smaller amount needs a check as well.
+  const next = await sendPayment(request, WATCHED, 100, GARAGE);
+  await page.goto(`/transactions/${next.decision_id}`);
+  await expect(
+    page.getByText("1 extra check not passed in 24 hours"),
+  ).toBeVisible();
+  await expect(card(page)).toContainText("No result");
+
+  const allowed = await sendPayment(request, newCustomer(), 100);
   await page.goto(`/transactions/${allowed.decision_id}`);
   await expect(page.getByText("No rule matched")).toBeVisible();
   await expect(card(page)).toHaveCount(0);

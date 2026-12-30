@@ -28,8 +28,7 @@ LARGE = 6_000_000
 RESULTS = ("passed", "failed", "no_answer")
 
 
-@pytest.fixture
-async def customer(app: FastAPI, client: AsyncClient) -> str:
+async def regular_customer(app: FastAPI, client: AsyncClient) -> str:
     """They have used their device for a while, so a large payment from it isn't held."""
     name = new_account()
     await send(client, name, "login", success=True)
@@ -41,6 +40,11 @@ async def customer(app: FastAPI, client: AsyncClient) -> str:
             .values(first_seen_at=func.now() - timedelta(days=30))
         )
     return name
+
+
+@pytest.fixture
+async def customer(app: FastAPI, client: AsyncClient) -> str:
+    return await regular_customer(app, client)
 
 
 async def challenged(client: AsyncClient, customer: str, payee: str = "payee_1") -> str:
@@ -329,18 +333,17 @@ async def test_a_rule_test_knows_what_a_check_had_stopped(
     narrower = draft(amount + 1, "challenge", rule_id=high_amount)
     released = (await run(admin, narrower))["verdicts"]["fraud_released"]
 
-    async def fraud(result: str | None) -> None:
-        answer = await pay(client, customer, amount_paise=amount)
+    async def checked(result: str | None, verdict: str) -> None:
+        # Each is a customer of their own, so one check has no effect on the next payment.
+        answer = await pay(client, await regular_customer(app, client), amount_paise=amount)
         assert answer["outcome"] == "challenge"
         if result:
             await ended(client, answer["decision_id"], result)
-        await report(client, answer["decision_id"], "fraud")
+        await report(client, answer["decision_id"], verdict)
 
     for result in (None, "passed", "failed", "no_answer"):
-        await fraud(result)
-    honest = await pay(client, customer, amount_paise=amount)
-    await ended(client, honest["decision_id"], "failed")
-    await report(client, honest["decision_id"], "genuine")
+        await checked(result, "fraud")
+    await checked("failed", "genuine")
     late = await pay(client, customer, amount_paise=amount)
     await stop(client, customer)
     await ended(client, late["decision_id"], "passed")

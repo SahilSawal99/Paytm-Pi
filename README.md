@@ -173,8 +173,15 @@ The result is `passed`, `failed` or `no_answer`. Send the money only if the answ
   counting, for the payee too.
 - A check that wasn't passed says nothing about who was paying. Honest people mistype codes too.
   So it isn't marked as fraud and opens no case.
+- After a check that wasn't passed, all of the customer's payments need one for 24 hours, whatever
+  the amount. After three, their payments are held and open a case. Passing a check starts the count
+  again, and so does staff approving one of their held payments. Both are
+  [starter rules](#starter-rules), so you can change them.
+- So report it if the customer doesn't answer in time, too. Otherwise a thief can simply try a smaller
+  amount.
 - RiskShield can't see whether you really did the check. And a thief who has the customer's phone may
-  pass it.
+  pass it. A thief who starts with a small amount, or sends it before the first check has ended,
+  isn't noticed either.
 - Only payments have results, not logins, signups or promos.
 
 A payment's page shows how its check ended, and **Transactions** can be filtered by it.
@@ -256,6 +263,8 @@ in only one way: fraud doesn't count as [usual](#unusual-payments) for that cust
 | Too many payments | More than 10 in 10 minutes | Block |
 | Money passed on quickly | Paid by 5 or more people and ₹25,000 or more in 24 hours, 80% or more passed on, not cleared by staff | Hold |
 | Unusual amount to a new payee | ₹10,000 or more to new payees in 24 hours, at least 2 times the customer's largest payment in 90 days, with 5 or more earlier payments | Hold |
+| Extra check not passed | The customer failed or didn't answer 1 or more in 24 hours, and hasn't passed one since | Challenge |
+| Several extra checks not passed | The same with 3 or more | Hold |
 | Confirmed mule | Staff marked the payer or the payee as a mule | Block |
 
 If several rules match, the strongest wins: block, hold, challenge, allow. Held and

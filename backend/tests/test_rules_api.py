@@ -147,7 +147,13 @@ async def test_seeding_again_adds_no_rules(session: AsyncSession) -> None:
 
 async def test_seeding_after_an_update_adds_only_the_new_rules(session: AsyncSession) -> None:
     """As if this database was made by Version 1, and an admin then renamed a starter rule."""
-    new = {"Money passed on quickly", "Unusual amount to a new payee", "Confirmed mule"}
+    new = {
+        "Money passed on quickly",
+        "Unusual amount to a new payee",
+        "Extra check not passed",
+        "Several extra checks not passed",
+        "Confirmed mule",
+    }
     for name in new:
         rule = (await session.scalars(select(Rule).where(Rule.name == name))).one()
         await session.execute(delete(RuleVersion).where(RuleVersion.rule_id == rule.id))

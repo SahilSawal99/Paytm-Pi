@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -138,8 +138,9 @@ async def test_only_a_passed_check_can_go_ahead(
     session: AsyncSession, changes: dict[str, Any], constraint: str
 ) -> None:
     decision = await make_decision(session)
+    customer = select(Event.customer_id).where(Event.id == decision.event_id).scalar_subquery()
     values = {"result": "passed", "went_ahead": True, **changes}
-    session.add(ExtraCheck(decision_id=decision.id, **values))
+    session.add(ExtraCheck(decision_id=decision.id, customer_id=customer, **values))
     with pytest.raises(IntegrityError, match=constraint):
         await session.flush()
 

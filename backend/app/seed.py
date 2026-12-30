@@ -128,6 +128,26 @@ SEED_RULES = [
         ),
         outcome=Outcome.HOLD,
     ),
+    # The first protects the money: a smaller amount no longer avoids the check. The second ends the
+    # guessing, and tells staff about it.
+    RuleCreate(
+        name="Extra check not passed",
+        category=RuleCategory.ACCOUNT_TAKEOVER,
+        event_type=EventType.PAYMENT,
+        condition=ConditionGroup(
+            all=[Condition(field=FieldName.CHECKS_NOT_PASSED_24H, op=Operator.GTE, value=1)]
+        ),
+        outcome=Outcome.CHALLENGE,
+    ),
+    RuleCreate(
+        name="Several extra checks not passed",
+        category=RuleCategory.ACCOUNT_TAKEOVER,
+        event_type=EventType.PAYMENT,
+        condition=ConditionGroup(
+            all=[Condition(field=FieldName.CHECKS_NOT_PASSED_24H, op=Operator.GTE, value=3)]
+        ),
+        outcome=Outcome.HOLD,
+    ),
     RuleCreate(
         name="Confirmed mule",
         category=RuleCategory.MULE_ACCOUNT,

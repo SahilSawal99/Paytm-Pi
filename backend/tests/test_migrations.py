@@ -129,8 +129,8 @@ def test_going_back_counts_every_extra_check_as_passed(settings: Settings) -> No
     run(own, payments[:start] + f"VALUES {rows}" + payments[end:])
     run(
         own,
-        "INSERT INTO extra_checks (decision_id, result, went_ahead)"
-        " SELECT d.id, CASE payee_ref WHEN 'passed' THEN 'passed' ELSE 'failed' END,"
+        "INSERT INTO extra_checks (decision_id, customer_id, result, went_ahead)"
+        " SELECT d.id, customer_id, CASE payee_ref WHEN 'passed' THEN 'passed' ELSE 'failed' END,"
         " payee_ref = 'passed' FROM decisions d JOIN events e ON e.id = event_id"
         " WHERE payee_ref <> 'unknown'",
     )
@@ -145,6 +145,54 @@ def test_going_back_counts_every_extra_check_as_passed(settings: Settings) -> No
     at = datetime(2026, 1, 1, tzinfo=UTC)
     assert sorted(tuple(row) for row in moved) == [
         ("cust_1", name, 500, at) for name in ("failed", "passed", "unknown")
+    ]
+
+
+def test_earlier_checks_belong_to_a_customer(settings: Settings) -> None:
+    """And they were cleared when the customer passed one, or when staff approved a payment."""
+    own = settings.model_copy(update={"postgres_db": "riskshield_test_backfill"})
+    recreate_database(own)
+    config = alembic_config(own)
+    command.upgrade(config, "c27d94a5f0e3")
+    run(own, PAYMENTS_BEFORE_TRANSFERS)
+    # Somebody else's, to see that the two aren't mixed up. Nobody has cleared theirs.
+    run(own, "INSERT INTO customers (external_ref) VALUES ('cust_2')")
+    run(
+        own,
+        "UPDATE events SET customer_id = (SELECT id FROM customers WHERE external_ref = 'cust_2')"
+        " WHERE payee_ref = 'open'",
+    )
+
+    def cleared() -> list[tuple[Any, ...]]:
+        command.upgrade(config, "d4e80b3c61f7")
+        found = run(own, "SELECT external_ref, checks_cleared_at FROM customers ORDER BY 1")
+        command.downgrade(config, "c27d94a5f0e3")
+        return [tuple(row) for row in found]
+
+    # The time that staff approved two payments. A rejected one doesn't count.
+    approved, passed = datetime(2026, 1, 2, tzinfo=UTC), datetime(2026, 1, 3, tzinfo=UTC)
+    run(own, "UPDATE cases SET resolved_at = '2026-01-09Z' WHERE status = 'rejected'")
+    assert cleared() == [("cust_1", approved), ("cust_2", None)]
+    run(
+        own,
+        "INSERT INTO extra_checks (decision_id, result, went_ahead, created_at)"
+        " SELECT d.id, CASE payee_ref WHEN 'challenged' THEN 'passed' ELSE 'failed' END,"
+        " payee_ref = 'challenged',"
+        " CASE payee_ref WHEN 'challenged' THEN '2026-01-03Z' ELSE '2026-01-08Z' END::timestamptz"
+        " FROM decisions d JOIN events e ON e.id = event_id"
+        " WHERE payee_ref IN ('challenged', 'allowed', 'open')",
+    )
+    assert cleared() == [("cust_1", passed), ("cust_2", None)]
+    command.upgrade(config, "head")
+    owners = run(
+        own,
+        "SELECT payee_ref, external_ref FROM extra_checks x JOIN customers c ON c.id = customer_id"
+        " JOIN decisions d ON d.id = decision_id JOIN events e ON e.id = event_id ORDER BY 1",
+    )
+    assert [tuple(row) for row in owners] == [
+        ("allowed", "cust_1"),
+        ("challenged", "cust_1"),
+        ("open", "cust_2"),
     ]
 
 

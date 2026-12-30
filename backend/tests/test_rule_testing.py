@@ -279,6 +279,7 @@ async def test_sql_and_live_engine_agree(app: FastAPI, session: AsyncSession) ->
             "sent_to_new_payees_24h_paise": rng.choice([0, 1_000_000, 10**15]),
             "times_largest_payment_90d": rng.choice([0, 1.9, 2, 2.0, 10**7]),
             "earlier_payments_90d": rng.randint(0, 6),
+            "checks_not_passed_24h": rng.randint(0, 4),
         }
     await session.flush()
 
