@@ -16,6 +16,7 @@ import importlib.util
 import json
 import os
 import random
+import re
 import secrets
 import shutil
 import socket
@@ -235,6 +236,17 @@ async def check_sign_in(client: httpx.AsyncClient, server: Server, report: Repor
     other_site = await client.post("/api/auth/logout", headers={"Origin": "https://evil.example"})
     report("other websites can't act for them", other_site.status_code == 403)
 
+    analyst = server.settings["SEED_ANALYST_EMAIL"]
+    told = server.compose("exec", "-T", "api", "python", "-m", "app.reset_password", analyst)
+    found = re.search(r"^Temporary password for \S+: (\S+)$", told, re.MULTILINE)
+    async with httpx.AsyncClient(
+        base_url=SITE, verify=trust_only_the_test_authority(), timeout=30
+    ) as other:
+        body = {"email": analyst, "password": found[1] if found else "none"}
+        answer = await other.post("/api/auth/login", json=body, headers=ORIGIN)
+    works = answer.status_code == 200 and answer.json()["must_change_password"]
+    report("a command gives someone a temporary password", works, answer.text)
+
 
 async def check_decisions(client: httpx.AsyncClient, server: Server, report: Report) -> None:
     simulator = load_simulator()
@@ -343,6 +355,11 @@ async def check_floods(client: httpx.AsyncClient, server: Server, report: Report
     wrong = {"email": "nobody@example.com", "password": "guess"}
     found = await flood(client, 60, "/api/auth/login", ORIGIN, wrong)
     report("a flood of sign-ins is cut off", found[429] >= 45, found)
+
+    # The API refuses a short one with 422, so only the proxy can answer 429.
+    short = {"current_password": "guess", "new_password": "short"}
+    found = await flood(client, 60, "/api/auth/password", ORIGIN, short)
+    report("a flood of password changes is cut off", found[429] >= 45, found)
 
     big = await client.post("/v1/decisions", headers=key, content=b"x" * 200_000)
     report("very large requests are refused", big.status_code == 413, big.status_code)

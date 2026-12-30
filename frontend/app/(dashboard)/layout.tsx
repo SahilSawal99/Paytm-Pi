@@ -10,6 +10,7 @@ export default async function DashboardLayout({ children }: LayoutProps<"/">) {
   // This decides what to show. The API checks the session again on every request.
   const user = await getCurrentUser();
   if (!user) redirect("/login");
+  if (user.must_change_password) redirect("/new-password");
 
   return (
     <div className="flex flex-1 flex-col md:flex-row">

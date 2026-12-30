@@ -169,7 +169,7 @@ async def seed_users(session: AsyncSession, seed: SeedSettings) -> dict[str, boo
     created: dict[str, bool] = {}
     for raw_email, password, role in accounts:
         email = raw_email.strip().lower()
-        password_hash = hash_password(password.get_secret_value())
+        password_hash = await hash_password(password.get_secret_value())
         result = await session.scalar(
             insert(User)
             .values(email=email, password_hash=password_hash, role=role)

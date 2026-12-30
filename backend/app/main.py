@@ -1,7 +1,9 @@
+import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import APIRouter, Depends, FastAPI
+from fastapi import APIRouter, Depends, FastAPI, Request, Response, status
+from fastapi.exceptions import RequestValidationError
 
 from app.api import (
     accounts,
@@ -24,6 +26,16 @@ from app.core.redis import create_redis
 from app.rules.counters import Counters
 
 
+async def explain_invalid_input(request: Request, error: RequestValidationError) -> Response:
+    """Which part is wrong, and why. FastAPI's own answer also repeats what was sent, which may be
+    a password, or text that can't be sent back.
+    """
+    problems = [{key: problem[key] for key in ("type", "loc", "msg")} for problem in error.errors()]
+    # Escapes everything unusual, such as half a character in the name of a field.
+    content = json.dumps({"detail": problems}, ensure_ascii=True)
+    return Response(content, status.HTTP_422_UNPROCESSABLE_CONTENT, media_type="application/json")
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     hide_account_ids_in_request_log()
@@ -40,6 +52,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await app.state.engine.dispose()
 
     app = FastAPI(title="RiskShield API", version="1.0.0", lifespan=lifespan)
+    app.exception_handler(RequestValidationError)(explain_invalid_input)
     app.state.settings = settings
     app.state.rate_limiter = RateLimiter(settings.decisions_per_second)
     # Separate, so a large batch of reports can't get payments refused.

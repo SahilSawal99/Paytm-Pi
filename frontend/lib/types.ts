@@ -12,7 +12,13 @@ export type CheckResult = "passed" | "failed" | "no_answer";
 export type Operator = "lt" | "lte" | "gt" | "gte" | "eq" | "ne";
 export type Unit = "paise" | "hours" | "count" | "percent" | "times" | "yes_no";
 
-export type CurrentUser = { id: string; email: string; role: Role };
+export type CurrentUser = {
+  id: string;
+  email: string;
+  role: Role;
+  /** They signed in with a temporary password, and the API refuses everything else. */
+  must_change_password: boolean;
+};
 
 export type Page<T> = {
   items: T[];

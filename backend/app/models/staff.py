@@ -21,8 +21,14 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(254), unique=True)
     password_hash: Mapped[str] = mapped_column(String(255))
     role: Mapped[str] = mapped_column(String(20))
+    # Only for a temporary password, which its owner has to replace. Their own never expires.
+    password_expires_at: Mapped[datetime | None]
     is_active: Mapped[bool] = mapped_column(server_default=true())
     created_at: Mapped[CreatedAt]
+
+    @property
+    def must_change_password(self) -> bool:
+        return self.password_expires_at is not None
 
 
 class StaffSession(Base):
@@ -40,9 +46,15 @@ class ApiKey(Base):
     """A key used by a client system. Only its SHA-256 hash is stored."""
 
     __tablename__ = "api_keys"
+    __table_args__ = (
+        CheckConstraint("(old_key_hash IS NULL) = (old_key_until IS NULL)", name="old_key"),
+    )
 
     id: Mapped[UuidPk]
     name: Mapped[str] = mapped_column(String(100), unique=True)
     key_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    # The key before it was replaced, which may keep working for a while.
+    old_key_hash: Mapped[str | None] = mapped_column(String(64), unique=True)
+    old_key_until: Mapped[datetime | None]
     is_active: Mapped[bool] = mapped_column(server_default=true())
     created_at: Mapped[CreatedAt]

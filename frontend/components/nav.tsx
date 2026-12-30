@@ -5,6 +5,7 @@ import {
   FolderSearch,
   LayoutDashboard,
   ScrollText,
+  Settings,
   SlidersHorizontal,
   Target,
   Users,
@@ -23,6 +24,7 @@ const LINKS = [
   { href: "/rules", label: "Rules", icon: SlidersHorizontal },
   { href: "/results", label: "Results", icon: Target },
   { href: "/audit", label: "Audit log", icon: ScrollText, adminOnly: true },
+  { href: "/settings", label: "Settings", icon: Settings },
 ];
 
 export function Nav({ role, className }: { role: Role; className?: string }) {

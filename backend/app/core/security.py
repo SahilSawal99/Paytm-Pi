@@ -17,8 +17,8 @@ _hash_limiter = CapacityLimiter(4)
 _DUMMY_HASH = _hasher.hash("no such user")
 
 
-def hash_password(password: str) -> str:
-    return _hasher.hash(password)
+async def hash_password(password: str) -> str:
+    return await to_thread.run_sync(_hasher.hash, password, limiter=_hash_limiter)
 
 
 async def verify_password(password: str, password_hash: str | None) -> bool:

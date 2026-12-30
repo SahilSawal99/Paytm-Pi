@@ -18,7 +18,7 @@ def client_ip(request: Request) -> str | None:
 
 def record(
     session: AsyncSession,
-    request: Request,
+    request: Request | None,
     action: str,
     *,
     actor_id: UUID | None = None,
@@ -26,7 +26,10 @@ def record(
     target_id: UUID | None = None,
     details: dict[str, Any] | None = None,
 ) -> None:
-    """Add an entry to the current transaction, so it is saved with the change it describes."""
+    """Add an entry to the current transaction, so it is saved with the change it describes.
+
+    There is no request if it was done with a command.
+    """
     session.add(
         AuditLog(
             actor_id=actor_id,
@@ -34,6 +37,6 @@ def record(
             target_type=target_type,
             target_id=target_id,
             details=details or {},
-            ip=client_ip(request),
+            ip=client_ip(request) if request else None,
         )
     )

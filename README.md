@@ -31,7 +31,7 @@ cd ../frontend
 npm ci
 ```
 
-The seed step adds one admin, one analyst, an API key, eight rules and 200 made-up customers, each
+The seed step adds one admin, one analyst, an API key, ten rules and 200 made-up customers, each
 with 15 payments from the past two months. All of these commands are safe to run again. Do that
 after getting a newer version of the code, to update the packages and the database, and to add any
 new starter rules.
@@ -48,7 +48,8 @@ cd backend && uv run python -m app --reload
 cd frontend && npm run dev
 ```
 
-Your sign-in details are the `SEED_` lines in `.env`:
+Your sign-in details are the `SEED_` lines in `.env`, until you change your password under
+**Settings**:
 
 ```bash
 grep SEED_ .env
@@ -374,6 +375,11 @@ version of RiskShield is brought up to date.
   as blocked.
 - Approving or rejecting a case is recorded here. Nothing is sent to the payment system.
 - Five wrong passwords in a row lock an email for up to 15 minutes.
+- Changing your password signs you out on your other devices. A new one needs at least 12
+  characters. A wrong current password counts as a wrong sign-in.
+- If nobody can sign in as an admin any more, run this in `backend`. It gives that person a
+  temporary password, which works for 3 days and has to be replaced after signing in:
+  `uv run python -m app.reset_password EMAIL`
 - A session lasts 8 hours. Signing out ends it on the server too, so a copied cookie stops
   working. Other devices stay signed in. Disabling a user ends their access at once.
 - Each API key can ask for 100 decisions at once, then 100 per second. Over that, the answer is
@@ -381,7 +387,8 @@ version of RiskShield is brought up to date.
   request again. Change the limit with `DECISIONS_PER_SECOND` in `.env`, then restart the API.
   Reports, check results and payment stops each have a separate limit of the same size. So reports
   never get a payment refused, and nothing else gets a check result or a stop refused.
-- Changing a `SEED_` password or key in `.env` doesn't change one that already exists.
+- Changing a `SEED_` password or key in `.env` doesn't change one that already exists. Nor does
+  changing your password under Settings change `.env`.
 - Counts such as "payments in 10 minutes" come from Redis. PostgreSQL takes over while
   Redis is down, and until Redis has a full window of data again.
 - <http://127.0.0.1:8000/health> returns `ok`, `degraded` (Redis is down, decisions still

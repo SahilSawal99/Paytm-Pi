@@ -24,7 +24,7 @@ SettingsDep = Annotated[Settings, Depends(get_app_settings)]
 
 
 def get_session_id(request: Request, settings: SettingsDep) -> UUID:
-    """The session in the cookie. It may have ended, which get_current_user checks."""
+    """The session in the cookie. It may have ended, which get_signed_in_user checks."""
     token = request.cookies.get(SESSION_COOKIE)
     session_id = (
         read_session_token(token, settings.jwt_secret.get_secret_value()) if token else None
@@ -37,7 +37,7 @@ def get_session_id(request: Request, settings: SettingsDep) -> UUID:
 SessionId = Annotated[UUID, Depends(get_session_id)]
 
 
-async def get_current_user(session: SessionDep, session_id: SessionId) -> User:
+async def get_signed_in_user(session: SessionDep, session_id: SessionId) -> User:
     """Reads both on every request, so signing out or disabling someone takes effect at once."""
     user = await session.scalar(
         select(User)
@@ -46,6 +46,16 @@ async def get_current_user(session: SessionDep, session_id: SessionId) -> User:
     )
     if user is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Please sign in.")
+    return user
+
+
+# Only for what someone may do before they have chosen a password of their own.
+SignedInUser = Annotated[User, Depends(get_signed_in_user)]
+
+
+def get_current_user(user: SignedInUser) -> User:
+    if user.must_change_password:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Please choose your own password first.")
     return user
 
 

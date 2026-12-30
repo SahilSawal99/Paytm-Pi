@@ -12,8 +12,9 @@ from app.__main__ import KEEP_ALIVE_SECONDS
 from app.core.config import SeedSettings, Settings
 from app.core.database import create_engine
 from app.core.migrations import alembic_config
+from app.core.security import hash_password
 from app.main import create_app
-from app.models import Customer, CustomerDevice, Device
+from app.models import Customer, CustomerDevice, Device, User
 from app.seed import PastPayment, add_past_payments, seed_all
 from tests.databases import recreate_database
 
@@ -26,7 +27,25 @@ async def seed(settings: Settings) -> None:
         # They know their payee, so a large payment to it is challenged and not held.
         for customer in ("e2e_shopper_1", "e2e_shopper_2", "e2e_shopper_3"):
             await add_history(session, customer, "e2e_garage", [1_000])
+        # Each is for one test, because their passwords change.
+        await add_staff(
+            session, "e2e-newcomer", temporary_until=datetime.now(UTC) + timedelta(days=3)
+        )
+        await add_staff(session, "e2e-changer")
     await engine.dispose()
+
+
+async def add_staff(
+    session: AsyncSession, name: str, temporary_until: datetime | None = None
+) -> None:
+    session.add(
+        User(
+            email=f"{name}@riskshield.example",
+            password_hash=await hash_password(f"{name}-pass"),
+            password_expires_at=temporary_until,
+            role="analyst",
+        )
+    )
 
 
 async def add_history(

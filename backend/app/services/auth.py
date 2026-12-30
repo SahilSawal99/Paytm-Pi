@@ -12,6 +12,14 @@ from app.services import audit
 
 LOGIN_SUCCEEDED = "login.succeeded"
 LOGIN_FAILED = "login.failed"
+# Not passwords, but what happened to them.
+PASSWORD_CHANGED = "password.changed"  # noqa: S105
+PASSWORD_REFUSED = "password.refused"  # noqa: S105  # the current one was wrong when changing it
+PASSWORD_RESET = "password.reset"  # noqa: S105
+
+# Guesses. Anything else here ends a row of them.
+FAILURES = {LOGIN_FAILED, PASSWORD_REFUSED}
+ATTEMPTS = {*FAILURES, LOGIN_SUCCEEDED, PASSWORD_CHANGED, PASSWORD_RESET}
 
 MAX_FAILURES = 5
 FAILURE_WINDOW = timedelta(minutes=15)
@@ -32,14 +40,19 @@ class InvalidCredentialsError(Exception):
     pass
 
 
+class PasswordExpiredError(Exception):
+    """It was the right one, but temporary, and wasn't replaced in time."""
+
+
 async def sign_in(session: AsyncSession, request: Request, email: str, password: str) -> User:
     """Check a password, recording the attempt. The caller must commit either way."""
-    await _lock_email(session, email)
-    await _check_attempts(session, email)
+    await lock_email(session, email)
+    await check_attempts(session, email)
 
     user = await session.scalar(select(User).where(User.email == email))
     matches = await verify_password(password, user.password_hash if user else None)
-    if user is None or not matches or not user.is_active:
+    expired = user is not None and is_expired(user)
+    if user is None or not matches or not user.is_active or expired:
         audit.record(
             session,
             request,
@@ -48,6 +61,9 @@ async def sign_in(session: AsyncSession, request: Request, email: str, password:
             target_id=user.id if user else None,
             details={"email": email},
         )
+        # Said only to someone who knows it.
+        if user and matches and user.is_active:
+            raise PasswordExpiredError
         raise InvalidCredentialsError
 
     audit.record(
@@ -60,6 +76,11 @@ async def sign_in(session: AsyncSession, request: Request, email: str, password:
         details={"email": email},
     )
     return user
+
+
+def is_expired(user: User) -> bool:
+    expires_at = user.password_expires_at
+    return expires_at is not None and expires_at <= datetime.now(UTC)
 
 
 async def start_session(session: AsyncSession, user: User, lifetime: timedelta) -> StaffSession:
@@ -82,8 +103,11 @@ async def sign_out(session: AsyncSession, request: Request, user: User, session_
     )
 
 
-async def _lock_email(session: AsyncSession, email: str) -> None:
-    """One attempt per email at a time, or parallel guesses could slip past the count."""
+async def lock_email(session: AsyncSession, email: str) -> None:
+    """One attempt per email at a time, or parallel guesses could slip past the count.
+
+    May roll the session back, so call it before anything else.
+    """
     lock = select(func.pg_try_advisory_xact_lock(func.hashtextextended(email, 0)))
     for _ in range(LOCK_TRIES):
         if await session.scalar(lock):
@@ -94,7 +118,7 @@ async def _lock_email(session: AsyncSession, email: str) -> None:
     raise SignInBusyError
 
 
-async def _check_attempts(session: AsyncSession, email: str) -> None:
+async def check_attempts(session: AsyncSession, email: str) -> None:
     """Refuse after repeated failures. Unknown emails count too, so nothing reveals who exists.
 
     The audit log is the counter, so the limit also holds when Redis is down.
@@ -102,7 +126,7 @@ async def _check_attempts(session: AsyncSession, email: str) -> None:
     recent = await session.scalars(
         select(AuditLog.action)
         .where(
-            AuditLog.action.in_([LOGIN_SUCCEEDED, LOGIN_FAILED]),
+            AuditLog.action.in_(ATTEMPTS),
             AuditLog.details["email"].astext == email,
             AuditLog.created_at > func.now() - FAILURE_WINDOW,
         )
@@ -110,5 +134,5 @@ async def _check_attempts(session: AsyncSession, email: str) -> None:
         .limit(MAX_FAILURES)
     )
     actions = recent.all()
-    if len(actions) == MAX_FAILURES and set(actions) == {LOGIN_FAILED}:
+    if len(actions) == MAX_FAILURES and FAILURES.issuperset(actions):
         raise TooManyAttemptsError

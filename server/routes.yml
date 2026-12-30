@@ -5,7 +5,7 @@ http:
   routers:
     # A longer rule wins, so these come before the dashboard.
     sign-in:
-      rule: "{{ $site }} && Path(`/api/auth/login`)"
+      rule: "{{ $site }} && (Path(`/api/auth/login`) || Path(`/api/auth/password`))"
       middlewares: [sign-in-limit, small-requests]
       service: api
     dashboard-api:

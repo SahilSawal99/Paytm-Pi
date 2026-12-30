@@ -10,7 +10,12 @@ const CHANGED: Record<string, string> = {
 };
 
 /** One readable sentence per entry, and where to look at the thing it's about. */
-export function describeEntry({ action, details, target_id }: AuditEntry): {
+export function describeEntry({
+  action,
+  actor,
+  details,
+  target_id,
+}: AuditEntry): {
   text: string;
   href?: string;
 } {
@@ -28,6 +33,15 @@ export function describeEntry({ action, details, target_id }: AuditEntry): {
       return { text: `Failed to sign in as ${details.email}` };
     case "logout":
       return { text: "Signed out" };
+    case "password.changed":
+      return { text: "Changed their password" };
+    case "password.refused":
+      return { text: "Gave a wrong current password when changing it" };
+    case "password.reset":
+      return {
+        // Nobody is signed in when it's done with the command.
+        text: `Gave ${details.email} a temporary password${actor ? "" : ", with the command"}`,
+      };
     case "rule.created":
       return { text: `Created rule “${details.name}”`, ...rule };
     case "rule.updated":

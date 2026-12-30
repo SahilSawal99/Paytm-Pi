@@ -18,6 +18,7 @@ class AuditCategory(StrEnum):
     CASE = "case"
     ACCOUNT = "account"
     PAYMENT = "payment"
+    PASSWORD = "password"  # noqa: S105
 
 
 @router.get("/audit-log")

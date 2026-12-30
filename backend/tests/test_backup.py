@@ -154,7 +154,9 @@ async def use_every_table(settings: Settings) -> None:
         async with AsyncSession(app.state.engine) as session, session.begin():
             await seed_api_key(session, SecretStr(API_KEY))
             await seed_rules(session)
-            session.add(User(email=ADMIN, password_hash=hash_password(PASSWORD), role="admin"))
+            session.add(
+                User(email=ADMIN, password_hash=await hash_password(PASSWORD), role="admin")
+            )
         async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
             allowed = await pay(client, "cust_a", 100)
             assert allowed["outcome"] == "allow"

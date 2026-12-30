@@ -4,25 +4,38 @@ from fastapi import APIRouter, HTTPException, Request, Response, status
 
 from app.api.dependencies import (
     SESSION_COOKIE,
-    CurrentUser,
     SessionDep,
     SessionId,
     SettingsDep,
+    SignedInUser,
 )
 from app.core.security import create_session_token
 from app.models import User
-from app.schemas.auth import CurrentUserResponse, LoginRequest
+from app.schemas.auth import CurrentUserResponse, LoginRequest, PasswordChange
 from app.services.auth import (
     FAILURE_WINDOW,
     InvalidCredentialsError,
+    PasswordExpiredError,
     SignInBusyError,
     TooManyAttemptsError,
     sign_in,
     sign_out,
     start_session,
 )
+from app.services.passwords import SessionEndedError, UnsuitablePasswordError, change_password
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+def _refused(error: TooManyAttemptsError | SignInBusyError) -> HTTPException:
+    if isinstance(error, TooManyAttemptsError):
+        detail = "Too many attempts. Please try again in 15 minutes."
+        wait = int(FAILURE_WINDOW.total_seconds())
+    else:
+        detail, wait = "Another attempt for this email is in progress. Please try again.", 1
+    return HTTPException(
+        status.HTTP_429_TOO_MANY_REQUESTS, detail, headers={"Retry-After": str(wait)}
+    )
 
 
 @router.post("/login", response_model=CurrentUserResponse)
@@ -40,18 +53,14 @@ async def login(
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED, "The email or password is incorrect."
         ) from None
-    except TooManyAttemptsError:
+    except PasswordExpiredError:
+        await session.commit()
         raise HTTPException(
-            status.HTTP_429_TOO_MANY_REQUESTS,
-            "Too many attempts. Please try again in 15 minutes.",
-            headers={"Retry-After": str(int(FAILURE_WINDOW.total_seconds()))},
+            status.HTTP_401_UNAUTHORIZED,
+            "This temporary password no longer works. Please ask an admin for a new one.",
         ) from None
-    except SignInBusyError:
-        raise HTTPException(
-            status.HTTP_429_TOO_MANY_REQUESTS,
-            "Another sign-in for this email is in progress. Please try again.",
-            headers={"Retry-After": "1"},
-        ) from None
+    except (TooManyAttemptsError, SignInBusyError) as error:
+        raise _refused(error) from None
     lifetime = timedelta(hours=settings.session_hours)
     started = await start_session(session, user, lifetime)
     await session.commit()
@@ -73,7 +82,7 @@ async def login(
 async def logout(
     request: Request,
     response: Response,
-    user: CurrentUser,
+    user: SignedInUser,
     session_id: SessionId,
     session: SessionDep,
 ) -> None:
@@ -83,5 +92,33 @@ async def logout(
 
 
 @router.get("/me", response_model=CurrentUserResponse)
-async def me(user: CurrentUser) -> User:
+async def me(user: SignedInUser) -> User:
     return user
+
+
+@router.post("/password", status_code=status.HTTP_204_NO_CONTENT)
+async def change_own_password(
+    body: PasswordChange,
+    request: Request,
+    user: SignedInUser,
+    session_id: SessionId,
+    session: SessionDep,
+) -> None:
+    """Also signs them out everywhere else. A wrong current password counts as a failed sign-in."""
+    try:
+        await change_password(
+            session, request, user, session_id, body.current_password, body.new_password
+        )
+    except UnsuitablePasswordError as error:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from None
+    except InvalidCredentialsError:
+        await session.commit()  # keep the record of the failed attempt
+        # Not 401, because they are still signed in.
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "Your current password is incorrect."
+        ) from None
+    except SessionEndedError:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Please sign in.") from None
+    except (TooManyAttemptsError, SignInBusyError) as error:
+        raise _refused(error) from None
+    await session.commit()

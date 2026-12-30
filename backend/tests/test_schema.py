@@ -259,3 +259,12 @@ async def test_only_staff_with_a_note_can_undo_a_payment_stop(
         return
     with pytest.raises(IntegrityError, match=constraint):
         await session.flush()
+
+
+@pytest.mark.parametrize(
+    "changes", [{"old_key_hash": "c" * 64}, {"old_key_until": datetime.now(UTC)}]
+)
+async def test_an_old_key_has_an_end(session: AsyncSession, changes: dict[str, Any]) -> None:
+    session.add(ApiKey(name="replaced", key_hash="a" * 64, **changes))
+    with pytest.raises(IntegrityError, match="ck_api_keys_old_key"):
+        await session.flush()

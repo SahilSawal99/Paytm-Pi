@@ -100,6 +100,7 @@ Run these on the server, in the `riskshield` folder:
 | --- | --- |
 | See if everything is healthy | `docker compose ps` |
 | Read what happened | `docker compose logs --tail 100 api` |
+| Give someone a temporary password | `docker compose exec api python -m app.reset_password EMAIL` |
 | Make a backup now | `docker compose exec backup python -m app.backup` |
 | Update the databases and the proxy | `docker compose pull --ignore-buildable`, then the next one |
 | Rebuild and restart what changed | `docker compose up --detach --build --wait` |
@@ -135,8 +136,9 @@ docker compose run --rm backup rclone copy elsewhere:YOUR_BUCKET /app/backups
 - Only the proxy can be reached from outside, on ports 80 and 443. The databases can't be
   reached, and can't reach the internet.
 - HTTPS certificates come from Let's Encrypt and renew by themselves.
-- Each visitor's IP address has a limit: 10 sign-ins at once and then 1 per second, 200 dashboard
-  requests at once and then 50 per second, and twice what one API key may do for `/v1/`.
+- Each visitor's IP address has a limit: 10 sign-ins and password changes at once and then 1 per
+  second, 200 dashboard requests at once and then 50 per second, and twice what one API key may do
+  for `/v1/`.
   Requests to stop a customer's payments are counted separately, so a flood of payments can't get
   them refused. Change the limits in `server/routes.yml`.
 - The API's documentation pages aren't public.

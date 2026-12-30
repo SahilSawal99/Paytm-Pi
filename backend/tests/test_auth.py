@@ -1,4 +1,5 @@
 import asyncio
+import json
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
@@ -16,6 +17,7 @@ from app.core.security import create_session_token, hash_password
 from app.models import AuditLog, StaffSession, User
 from app.seed import seed_users
 from app.services.auth import start_session
+from tests.conftest import API_KEY
 
 PASSWORD = "correct horse battery"  # noqa: S105
 
@@ -24,9 +26,8 @@ PASSWORD = "correct horse battery"  # noqa: S105
 async def user(app: FastAPI) -> AsyncIterator[User]:
     """A saved analyst. Each test gets its own email, since the audit log cannot be cleared."""
     async with AsyncSession(app.state.engine, expire_on_commit=False) as session:
-        user = User(
-            email=f"{uuid4()}@example.com", password_hash=hash_password(PASSWORD), role="analyst"
-        )
+        password_hash = await hash_password(PASSWORD)
+        user = User(email=f"{uuid4()}@example.com", password_hash=password_hash, role="analyst")
         session.add(user)
         await session.commit()
         yield user
@@ -51,7 +52,12 @@ async def test_login_sets_a_protected_cookie_and_identifies_the_user(
 ) -> None:
     response = await login(client, f"  {user.email.upper()} ")
     assert response.status_code == 200
-    assert response.json() == {"id": str(user.id), "email": user.email, "role": "analyst"}
+    assert response.json() == {
+        "id": str(user.id),
+        "email": user.email,
+        "role": "analyst",
+        "must_change_password": False,
+    }
 
     cookie = response.headers["set-cookie"].lower()
     assert "httponly" in cookie
@@ -67,7 +73,7 @@ async def test_cookie_is_secure_when_configured(app: FastAPI, client: AsyncClien
     app.state.settings = settings.model_copy(update={"cookie_secure": True})
     async with AsyncSession(app.state.engine) as session:
         email = f"{uuid4()}@example.com"
-        session.add(User(email=email, password_hash=hash_password(PASSWORD), role="admin"))
+        session.add(User(email=email, password_hash=await hash_password(PASSWORD), role="admin"))
         await session.commit()
     assert "secure" in (await login(client, email)).headers["set-cookie"].lower()
 
@@ -231,6 +237,31 @@ async def test_writes_from_another_site_are_refused(client: AsyncClient, user: U
 )
 async def test_invalid_login_input_is_rejected(client: AsyncClient, body: object) -> None:
     assert (await client.post("/api/auth/login", json=body)).status_code == 422
+
+
+HALF = "\ud800"  # half of a character, which can be sent as JSON but not saved or sent back
+
+
+@pytest.mark.parametrize(
+    ("path", "body", "wrong"),
+    [
+        ("/api/auth/login", {"email": "a@b.c", "password": f"my secret{HALF}"}, "password"),
+        ("/api/auth/login", {"email": HALF, "password": "my secret"}, "email"),
+        ("/v1/decisions", {"type": "login", HALF: "my secret"}, "login"),
+        ("/v1/decisions", {"type": HALF, "device_id": "my secret"}, "body"),
+    ],
+)
+@pytest.mark.usefixtures("seeded")
+async def test_refused_input_is_explained_but_never_repeated(
+    client: AsyncClient, path: str, body: dict[str, str], wrong: str
+) -> None:
+    headers = {"Content-Type": "application/json", "X-API-Key": API_KEY, "Idempotency-Key": "1"}
+    response = await client.post(path, content=json.dumps(body), headers=headers)
+    assert response.status_code == 422
+    assert "secret" not in response.text
+    problems = response.json()["detail"]
+    assert wrong in {problem["loc"][-1] for problem in problems}
+    assert all(set(problem) == {"type", "loc", "msg"} for problem in problems)
 
 
 async def test_seed_creates_both_roles_once(session: AsyncSession) -> None:
