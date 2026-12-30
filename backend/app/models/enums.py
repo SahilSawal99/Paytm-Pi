@@ -1,0 +1,32 @@
+from enum import StrEnum
+
+
+class Role(StrEnum):
+    ADMIN = "admin"
+    ANALYST = "analyst"
+
+
+class EventType(StrEnum):
+    PAYMENT = "payment"
+    LOGIN = "login"
+    SIGNUP = "signup"
+    PROMO = "promo"
+
+
+class Outcome(StrEnum):
+    ALLOW = "allow"
+    CHALLENGE = "challenge"
+    HOLD = "hold"
+    BLOCK = "block"
+
+
+class RuleCategory(StrEnum):
+    ACCOUNT_TAKEOVER = "account_takeover"
+    PROMO_ABUSE = "promo_abuse"
+    TRANSACTION_FRAUD = "transaction_fraud"
+
+
+class CaseStatus(StrEnum):
+    OPEN = "open"
+    APPROVED = "approved"
+    REJECTED = "rejected"

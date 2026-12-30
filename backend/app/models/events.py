@@ -1,0 +1,74 @@
+from datetime import datetime
+from uuid import UUID
+
+from sqlalchemy import BigInteger, CheckConstraint, ForeignKey, Index, String, UniqueConstraint
+from sqlalchemy.dialects.postgresql import INET
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.models.base import Base, CreatedAt, UuidPk, one_of
+from app.models.enums import EventType
+
+
+class Customer(Base):
+    __tablename__ = "customers"
+
+    id: Mapped[UuidPk]
+    external_ref: Mapped[str] = mapped_column(String(100), unique=True)
+    created_at: Mapped[CreatedAt]
+
+
+class Device(Base):
+    __tablename__ = "devices"
+
+    id: Mapped[UuidPk]
+    external_ref: Mapped[str] = mapped_column(String(100), unique=True)
+    first_seen_at: Mapped[CreatedAt]
+
+
+class CustomerDevice(Base):
+    """When a customer first used a device. Tells us whether the device is new to them."""
+
+    __tablename__ = "customer_devices"
+
+    customer_id: Mapped[UUID] = mapped_column(ForeignKey("customers.id"), primary_key=True)
+    device_id: Mapped[UUID] = mapped_column(ForeignKey("devices.id"), primary_key=True, index=True)
+    first_seen_at: Mapped[CreatedAt]
+    last_seen_at: Mapped[CreatedAt]
+
+
+class Event(Base):
+    """One request to POST /v1/decisions."""
+
+    __tablename__ = "events"
+    __table_args__ = (
+        UniqueConstraint("api_key_id", "idempotency_key"),
+        CheckConstraint(one_of("type", EventType), name="type"),
+        CheckConstraint("amount_paise > 0", name="amount_positive"),
+        CheckConstraint(
+            "(type = 'payment') = (amount_paise IS NOT NULL)"
+            " AND (type = 'payment') = (payee_ref IS NOT NULL)",
+            name="payment_fields",
+        ),
+        CheckConstraint("(type = 'login') = (login_success IS NOT NULL)", name="login_fields"),
+        CheckConstraint("(type = 'promo') = (promo_code IS NOT NULL)", name="promo_fields"),
+        # These serve the counters when Redis is unavailable.
+        Index(None, "customer_id", "type", "received_at"),
+        Index(None, "device_id", "type", "received_at"),
+        Index(None, "received_at"),
+    )
+
+    id: Mapped[UuidPk]
+    api_key_id: Mapped[UUID] = mapped_column(ForeignKey("api_keys.id"))
+    idempotency_key: Mapped[str] = mapped_column(String(255))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    type: Mapped[str] = mapped_column(String(20))
+    customer_id: Mapped[UUID] = mapped_column(ForeignKey("customers.id"))
+    device_id: Mapped[UUID] = mapped_column(ForeignKey("devices.id"))
+    amount_paise: Mapped[int | None] = mapped_column(BigInteger)
+    payee_ref: Mapped[str | None] = mapped_column(String(100))
+    promo_code: Mapped[str | None] = mapped_column(String(50))
+    login_success: Mapped[bool | None]
+    ip: Mapped[str | None] = mapped_column(INET)
+    # occurred_at is what the client reported. Counters use received_at, set by the server.
+    occurred_at: Mapped[datetime]
+    received_at: Mapped[CreatedAt]

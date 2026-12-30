@@ -1,0 +1,102 @@
+"""Rules that the database itself enforces, whatever the application does."""
+
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models import ApiKey, AuditLog, Case, Customer, Decision, Device, Event, User
+
+
+async def make_event(session: AsyncSession, **changes: Any) -> Event:
+    key = ApiKey(name="test", key_hash="a" * 64)
+    customer = Customer(external_ref="cust_1")
+    device = Device(external_ref="dev_1")
+    session.add_all([key, customer, device])
+    await session.flush()
+    values: dict[str, Any] = {
+        "api_key_id": key.id,
+        "idempotency_key": "key-1",
+        "request_hash": "b" * 64,
+        "type": "payment",
+        "customer_id": customer.id,
+        "device_id": device.id,
+        "amount_paise": 2_500_000,
+        "payee_ref": "payee_1",
+        "occurred_at": datetime.now(UTC),
+    }
+    return Event(**(values | changes))
+
+
+async def test_valid_payment_is_stored_in_paise_and_utc(session: AsyncSession) -> None:
+    event = await make_event(session)
+    session.add(event)
+    await session.flush()
+    await session.refresh(event)
+    assert event.amount_paise == 2_500_000
+    assert event.received_at.utcoffset() == UTC.utcoffset(None)
+
+
+@pytest.mark.parametrize(
+    ("changes", "constraint"),
+    [
+        ({"amount_paise": 0}, "amount_positive"),
+        ({"amount_paise": None}, "payment_fields"),
+        ({"payee_ref": None}, "payment_fields"),
+        ({"login_success": True}, "login_fields"),
+        ({"promo_code": "SAVE"}, "promo_fields"),
+        ({"type": "refund", "amount_paise": None, "payee_ref": None}, "ck_events_type"),
+    ],
+)
+async def test_invalid_event_is_rejected(
+    session: AsyncSession, changes: dict[str, Any], constraint: str
+) -> None:
+    session.add(await make_event(session, **changes))
+    with pytest.raises(IntegrityError, match=constraint):
+        await session.flush()
+
+
+async def test_idempotency_key_is_unique_per_api_key(session: AsyncSession) -> None:
+    event = await make_event(session)
+    session.add(event)
+    await session.flush()
+    copy = {
+        column.key: getattr(event, column.key)
+        for column in Event.__table__.columns
+        if column.key != "id"
+    }
+    session.add(Event(**copy))
+    with pytest.raises(IntegrityError, match="uq_events_api_key_id_idempotency_key"):
+        await session.flush()
+
+
+async def test_case_cannot_be_resolved_without_a_reviewer(session: AsyncSession) -> None:
+    event = await make_event(session)
+    session.add(event)
+    await session.flush()
+    decision = Decision(event_id=event.id, outcome="hold", reasons=[], facts={}, latency_ms=1.0)
+    session.add(decision)
+    await session.flush()
+    session.add(Case(decision_id=decision.id, status="approved"))
+    with pytest.raises(IntegrityError, match="ck_cases_resolution"):
+        await session.flush()
+
+
+async def test_email_must_be_lowercase(session: AsyncSession) -> None:
+    session.add(User(email="Admin@example.com", password_hash="x", role="admin"))  # noqa: S106
+    with pytest.raises(IntegrityError, match="email_lowercase"):
+        await session.flush()
+
+
+@pytest.mark.parametrize(
+    "statement",
+    ["UPDATE audit_log SET action = 'x'", "DELETE FROM audit_log", "TRUNCATE audit_log"],
+)
+async def test_audit_log_is_append_only(session: AsyncSession, statement: str) -> None:
+    session.add(AuditLog(action="login.succeeded"))
+    await session.flush()
+    with pytest.raises(IntegrityError, match="append-only"):
+        await session.execute(text(statement))
