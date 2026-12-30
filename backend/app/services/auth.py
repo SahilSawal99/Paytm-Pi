@@ -1,12 +1,13 @@
 import asyncio
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
 
 from fastapi import Request
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import verify_password
-from app.models import AuditLog, User
+from app.models import AuditLog, StaffSession, User
 from app.services import audit
 
 LOGIN_SUCCEEDED = "login.succeeded"
@@ -59,6 +60,26 @@ async def sign_in(session: AsyncSession, request: Request, email: str, password:
         details={"email": email},
     )
     return user
+
+
+async def start_session(session: AsyncSession, user: User, lifetime: timedelta) -> StaffSession:
+    now = datetime.now(UTC)
+    # Nothing else removes sessions that ran out without a sign-out.
+    await session.execute(
+        delete(StaffSession).where(StaffSession.user_id == user.id, StaffSession.expires_at < now)
+    )
+    started = StaffSession(user_id=user.id, expires_at=now + lifetime)
+    session.add(started)
+    await session.flush()
+    return started
+
+
+async def sign_out(session: AsyncSession, request: Request, user: User, session_id: UUID) -> None:
+    """End this session, so its cookie stops working even if someone copied it."""
+    await session.execute(delete(StaffSession).where(StaffSession.id == session_id))
+    audit.record(
+        session, request, "logout", actor_id=user.id, target_type="user", target_id=user.id
+    )
 
 
 async def _lock_email(session: AsyncSession, email: str) -> None:

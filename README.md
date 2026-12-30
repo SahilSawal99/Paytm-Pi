@@ -160,7 +160,11 @@ what share of it they have passed on, including this payment.
   Approving a case later doesn't change it.
 - Approving or rejecting a case is recorded here. Nothing is sent to the payment system.
 - Five wrong passwords in a row lock an email for up to 15 minutes.
-- A session lasts 8 hours. Disabling a user ends their access at once.
+- A session lasts 8 hours. Signing out ends it on the server too, so a copied cookie stops
+  working. Other devices stay signed in. Disabling a user ends their access at once.
+- Each API key can ask for 100 decisions at once, then 100 per second. Over that, the answer is
+  HTTP 429, with the seconds to wait in `Retry-After`. Nothing is saved, so send the same
+  request again. Change the limit with `DECISIONS_PER_SECOND` in `.env`, then restart the API.
 - Changing a `SEED_` password or key in `.env` doesn't change one that already exists.
 - Counts such as "payments in 10 minutes" come from Redis. PostgreSQL takes over while
   Redis is down, and until Redis has a full window of data again.
@@ -170,9 +174,11 @@ what share of it they have passed on, including this payment.
 ## Before putting this online
 
 Version 1 is made to run on your own computer. For anything else, at least: serve it over
-HTTPS with `COOKIE_SECURE=true` and your own `ALLOWED_ORIGINS`, make signing out cancel the
-session on the server (today it only clears the cookie), add rate limits to
-`/v1/decisions`, and set up database backups.
+HTTPS with `COOKIE_SECURE=true` and your own `ALLOWED_ORIGINS`, and set up database backups.
+
+The limit on decisions is for each API key and each running copy of the API, so two copies allow
+twice as much. Requests without a valid key are refused but not limited. Use a proxy or firewall
+in front of the API to limit those by IP address.
 
 ## Test
 

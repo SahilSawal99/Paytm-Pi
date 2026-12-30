@@ -19,6 +19,7 @@ from app.core.security import create_session_token
 from app.main import create_app
 from app.models import User
 from app.seed import seed_api_key, seed_rules
+from app.services.auth import start_session
 from tests.databases import recreate_database
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -109,9 +110,9 @@ async def signed_in(app: FastAPI, role: str) -> AsyncIterator[AsyncClient]:
         user = User(email=f"{uuid4()}@example.com", password_hash="unused", role=role)  # noqa: S106
         session.add(user)
         await session.flush()
-        user_id = user.id
-    secret = app.state.settings.jwt_secret.get_secret_value()
-    token = create_session_token(user_id, secret, timedelta(minutes=5))
+        started = await start_session(session, user, timedelta(minutes=5))
+        secret = app.state.settings.jwt_secret.get_secret_value()
+        token = create_session_token(started.id, secret, started.expires_at)
     async with AsyncClient(
         transport=ASGITransport(app), base_url="http://test", cookies={SESSION_COOKIE: token}
     ) as client:

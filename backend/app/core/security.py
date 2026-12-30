@@ -1,6 +1,6 @@
 """Password hashing and session tokens."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from uuid import UUID
 
 import jwt
@@ -32,18 +32,17 @@ async def verify_password(password: str, password_hash: str | None) -> bool:
     return matches and password_hash is not None
 
 
-def create_session_token(user_id: UUID, secret: str, lifetime: timedelta) -> str:
-    now = datetime.now(UTC)
-    claims = {"sub": str(user_id), "iat": now, "exp": now + lifetime}
+def create_session_token(session_id: UUID, secret: str, expires_at: datetime) -> str:
+    claims = {"jti": str(session_id), "iat": datetime.now(UTC), "exp": expires_at}
     return jwt.encode(claims, secret, algorithm=ALGORITHM)
 
 
 def read_session_token(token: str, secret: str) -> UUID | None:
-    """The user ID, or None if the token is expired, altered or malformed."""
+    """The session ID, or None if the token is expired, altered or malformed."""
     try:
         claims = jwt.decode(
-            token, secret, algorithms=[ALGORITHM], options={"require": ["sub", "exp"]}
+            token, secret, algorithms=[ALGORITHM], options={"require": ["jti", "exp"]}
         )
-        return UUID(claims["sub"])
+        return UUID(claims["jti"])
     except (jwt.InvalidTokenError, ValueError):
         return None

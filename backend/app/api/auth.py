@@ -2,17 +2,24 @@ from datetime import timedelta
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
 
-from app.api.dependencies import SESSION_COOKIE, CurrentUser, SessionDep, SettingsDep
+from app.api.dependencies import (
+    SESSION_COOKIE,
+    CurrentUser,
+    SessionDep,
+    SessionId,
+    SettingsDep,
+)
 from app.core.security import create_session_token
 from app.models import User
 from app.schemas.auth import CurrentUserResponse, LoginRequest
-from app.services import audit
 from app.services.auth import (
     FAILURE_WINDOW,
     InvalidCredentialsError,
     SignInBusyError,
     TooManyAttemptsError,
     sign_in,
+    sign_out,
+    start_session,
 )
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -45,12 +52,15 @@ async def login(
             "Another sign-in for this email is in progress. Please try again.",
             headers={"Retry-After": "1"},
         ) from None
+    lifetime = timedelta(hours=settings.session_hours)
+    started = await start_session(session, user, lifetime)
     await session.commit()
 
-    lifetime = timedelta(hours=settings.session_hours)
     response.set_cookie(
         SESSION_COOKIE,
-        create_session_token(user.id, settings.jwt_secret.get_secret_value(), lifetime),
+        create_session_token(
+            started.id, settings.jwt_secret.get_secret_value(), started.expires_at
+        ),
         max_age=int(lifetime.total_seconds()),
         httponly=True,
         secure=settings.cookie_secure,
@@ -61,11 +71,13 @@ async def login(
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 async def logout(
-    request: Request, response: Response, user: CurrentUser, session: SessionDep
+    request: Request,
+    response: Response,
+    user: CurrentUser,
+    session_id: SessionId,
+    session: SessionDep,
 ) -> None:
-    audit.record(
-        session, request, "logout", actor_id=user.id, target_type="user", target_id=user.id
-    )
+    await sign_out(session, request, user, session_id)
     await session.commit()
     response.delete_cookie(SESSION_COOKIE)
 

@@ -1,4 +1,7 @@
-from sqlalchemy import CheckConstraint, String, true
+from datetime import datetime
+from uuid import UUID
+
+from sqlalchemy import CheckConstraint, ForeignKey, String, true
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, CreatedAt, UuidPk, one_of
@@ -19,6 +22,17 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(255))
     role: Mapped[str] = mapped_column(String(20))
     is_active: Mapped[bool] = mapped_column(server_default=true())
+    created_at: Mapped[CreatedAt]
+
+
+class StaffSession(Base):
+    """One sign-in. Signing out deletes it, which ends that session everywhere at once."""
+
+    __tablename__ = "staff_sessions"
+
+    id: Mapped[UuidPk]
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"), index=True)
+    expires_at: Mapped[datetime]
     created_at: Mapped[CreatedAt]
 
 

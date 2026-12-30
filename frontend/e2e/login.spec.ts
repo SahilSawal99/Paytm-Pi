@@ -42,6 +42,11 @@ for (const [role, user] of Object.entries(E2E_USERS)) {
     await expect(page).toHaveURL("/login");
     await page.goto("/");
     await expect(page).toHaveURL("/login");
+
+    // Even a copy of the cookie, taken before signing out, is no longer accepted.
+    await context.addCookies([cookie]);
+    await page.goto("/");
+    await expect(page).toHaveURL("/login");
   });
 }
 

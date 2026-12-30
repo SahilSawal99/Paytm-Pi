@@ -97,7 +97,12 @@ async def running_api(settings: Settings) -> AsyncIterator[httpx.AsyncClient]:
     server = subprocess.Popen(  # noqa: ASYNC220, S603
         [sys.executable, "-m", "app", "--port", str(PORT)],
         cwd=BACKEND,
-        env=os.environ | {"POSTGRES_DB": settings.postgres_db, "REDIS_URL": settings.redis_url},
+        env=os.environ
+        | {
+            "POSTGRES_DB": settings.postgres_db,
+            "REDIS_URL": settings.redis_url,
+            "DECISIONS_PER_SECOND": "1000000",  # no limit
+        },
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )

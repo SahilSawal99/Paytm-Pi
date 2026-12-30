@@ -18,6 +18,7 @@ from app.api.dependencies import check_origin
 from app.core.config import Settings, get_settings
 from app.core.database import create_engine
 from app.core.logging import hide_account_ids_in_request_log
+from app.core.rate_limit import RateLimiter
 from app.core.redis import create_redis
 from app.rules.counters import Counters
 
@@ -39,6 +40,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app = FastAPI(title="RiskShield API", version="1.0.0", lifespan=lifespan)
     app.state.settings = settings
+    app.state.rate_limiter = RateLimiter(settings.decisions_per_second)
 
     # Everything the dashboard calls. It signs in with a cookie, so writes check the origin.
     dashboard = APIRouter(prefix="/api", dependencies=[Depends(check_origin)])

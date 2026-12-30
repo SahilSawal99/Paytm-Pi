@@ -13,8 +13,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.dependencies import SESSION_COOKIE
 from app.core.config import SeedSettings, Settings
 from app.core.security import create_session_token, hash_password
-from app.models import AuditLog, User
+from app.models import AuditLog, StaffSession, User
 from app.seed import seed_users
+from app.services.auth import start_session
 
 PASSWORD = "correct horse battery"  # noqa: S105
 
@@ -144,21 +145,70 @@ async def test_logout_clears_the_session(client: AsyncClient, user: User) -> Non
     assert (await client.get("/api/auth/me")).status_code == 401
 
 
+async def test_a_copied_cookie_stops_working_after_logout(client: AsyncClient, user: User) -> None:
+    await login(client, user.email)
+    copied = {"Cookie": f"{SESSION_COOKIE}={client.cookies[SESSION_COOKIE]}"}
+    client.cookies.clear()
+    assert (await client.get("/api/auth/me", headers=copied)).status_code == 200
+
+    assert (await client.post("/api/auth/logout", headers=copied)).status_code == 204
+    for method, path in [("GET", "/auth/me"), ("GET", "/cases"), ("POST", "/auth/logout")]:
+        response = await client.request(method, f"/api{path}", headers=copied)
+        assert response.status_code == 401, path
+
+
+async def test_logout_leaves_the_users_other_sessions_alone(
+    client: AsyncClient, user: User
+) -> None:
+    await login(client, user.email)
+    phone = {"Cookie": f"{SESSION_COOKIE}={client.cookies[SESSION_COOKIE]}"}
+    client.cookies.clear()
+    await login(client, user.email)
+    await client.post("/api/auth/logout")
+    assert (await client.get("/api/auth/me", headers=phone)).status_code == 200
+
+
+async def test_signing_in_removes_only_that_users_expired_sessions(
+    app: FastAPI, client: AsyncClient, user: User
+) -> None:
+    async with AsyncSession(app.state.engine, expire_on_commit=False) as session:
+        expired = await start_session(session, user, timedelta(seconds=-1))
+        current = await start_session(session, user, timedelta(hours=1))
+        await session.commit()
+        await login(client, user.email)
+        left = await session.scalars(select(StaffSession.id).where(StaffSession.user_id == user.id))
+        ids = set(left)
+    assert expired.id not in ids
+    assert current.id in ids
+    assert len(ids) == 2
+
+
 async def test_expired_forged_and_unsigned_tokens_are_refused(
     app: FastAPI, client: AsyncClient, user: User
 ) -> None:
     secret = app.state.settings.jwt_secret.get_secret_value()
-    claims = {"sub": str(user.id), "exp": datetime.now(UTC) + timedelta(hours=1)}
+    now = datetime.now(UTC)
+    async with AsyncSession(app.state.engine, expire_on_commit=False) as session:
+        started = await start_session(session, user, timedelta(hours=1))
+        await session.commit()
+    claims = {"jti": str(started.id), "exp": now + timedelta(hours=1)}
     tokens = [
-        create_session_token(user.id, secret, timedelta(seconds=-1)),
-        create_session_token(user.id, "x" * 32, timedelta(hours=1)),
+        create_session_token(started.id, secret, now - timedelta(seconds=1)),
+        create_session_token(started.id, "x" * 32, now + timedelta(hours=1)),
+        create_session_token(uuid4(), secret, now + timedelta(hours=1)),
         jwt.encode(claims, "", algorithm="none"),
-        jwt.encode({"sub": str(user.id)}, secret, algorithm="HS256"),
+        jwt.encode({"jti": str(started.id)}, secret, algorithm="HS256"),
+        # What the cookie held before sessions were stored.
+        jwt.encode({"sub": str(user.id), "exp": claims["exp"]}, secret, algorithm="HS256"),
         "nonsense",
     ]
     for token in tokens:
         response = await client.get("/api/auth/me", headers={"Cookie": f"{SESSION_COOKIE}={token}"})
         assert response.status_code == 401, token
+    # The same session with a proper token works, so each refusal was for its own reason.
+    good = create_session_token(started.id, secret, started.expires_at)
+    response = await client.get("/api/auth/me", headers={"Cookie": f"{SESSION_COOKIE}={good}"})
+    assert response.status_code == 200
 
 
 async def test_writes_from_another_site_are_refused(client: AsyncClient, user: User) -> None:

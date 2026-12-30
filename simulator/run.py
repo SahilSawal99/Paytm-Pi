@@ -238,18 +238,23 @@ class SimulatorError(Exception):
 
 
 async def send(client: httpx.AsyncClient, api_key: str, event: Event) -> dict[str, Any]:
+    request = client.build_request(
+        "POST",
+        "/v1/decisions",
+        headers={"X-API-Key": api_key, "Idempotency-Key": str(uuid4())},
+        json={
+            "type": event.type,
+            "customer_id": event.customer,
+            "device_id": event.device,
+            "occurred_at": datetime.now(UTC).isoformat(),
+            **event.fields,
+        },
+    )
     try:
-        response = await client.post(
-            "/v1/decisions",
-            headers={"X-API-Key": api_key, "Idempotency-Key": str(uuid4())},
-            json={
-                "type": event.type,
-                "customer_id": event.customer,
-                "device_id": event.device,
-                "occurred_at": datetime.now(UTC).isoformat(),
-                **event.fields,
-            },
-        )
+        response = await client.send(request)
+        while response.status_code == 429:  # over the rate limit
+            await asyncio.sleep(int(response.headers["Retry-After"]))
+            response = await client.send(request)
     except httpx.TransportError as error:
         raise SimulatorError(f"Can't reach the API at {client.base_url}. Is it running?") from error
     if response.status_code == 401:
