@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { newCustomer, sendPayment, signInAs } from "./helpers";
+import { newCustomer, reportPayment, sendPayment, signInAs } from "./helpers";
 
 test("an admin tests a draft rule, adjusts it, then saves it switched off", async ({
   page,
@@ -9,7 +9,8 @@ test("an admin tests a draft rule, adjusts it, then saves it switched off", asyn
   const rupees = 8_427; // used by no other test
   const customer = newCustomer();
   await sendPayment(request, customer, rupees);
-  await sendPayment(request, customer, rupees);
+  const missed = await sendPayment(request, customer, rupees);
+  await reportPayment(request, missed.decision_id, "fraud");
 
   await signInAs(page, "admin");
   await page.goto("/rules/new");
@@ -31,7 +32,10 @@ test("an admin tests a draft rule, adjusts it, then saves it switched off", asyn
   await expect(result).toContainText(/Cases to review\s*\+2/);
   await expect(result).toContainText("₹16,854");
   await expect(result.getByRole("link", { name: customer })).toHaveCount(2);
-  await expect(result).toContainText("Staff haven't reviewed any");
+  await expect(result).toContainText(/Fraud\s*1\s*Genuine\s*1/);
+  await expect(result).toContainText(
+    "would have stopped 1 fraudulent payment worth ₹8,427, and 1 genuine payment worth ₹8,427.",
+  );
 
   // An old result is never mistaken for the edited rule's.
   await page.getByLabel("Decision", { exact: true }).selectOption("challenge");
@@ -40,6 +44,7 @@ test("an admin tests a draft rule, adjusts it, then saves it switched off", asyn
   ).toBeVisible();
   await page.getByRole("button", { name: "Run test" }).click();
   await expect(result).toContainText(/Cases to review\s*0/);
+  await expect(result).not.toContainText("would have stopped");
   await expect(
     page.getByText("You've changed something since this test."),
   ).toBeHidden();

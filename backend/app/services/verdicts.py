@@ -1,0 +1,41 @@
+"""How payments turned out. Everything that measures decisions judges payments this way."""
+
+from enum import StrEnum
+
+from sqlalchemy import ColumnElement, String, case, func, literal, select
+from sqlalchemy.dialects.postgresql import distinct_on
+
+from app.models import Decision, PaymentReview
+from app.models.enums import Outcome, PaymentVerdict
+
+# An extra check doesn't count, because clients don't report how it ended.
+STOPPED = (Outcome.HOLD, Outcome.BLOCK)
+
+# The verdict that counts for each payment that has one.
+LATEST_VERDICTS = (
+    select(PaymentReview.decision_id, PaymentReview.verdict)
+    .ext(distinct_on(PaymentReview.decision_id))
+    .order_by(PaymentReview.decision_id, PaymentReview.id.desc())
+    .subquery("latest_verdicts")
+)
+
+
+class Truth(StrEnum):
+    FRAUD = "fraud"
+    GENUINE = "genuine"
+    WAITING = "waiting"
+
+
+def truth() -> ColumnElement[str]:
+    """What a payment turned out to be. The query must outer join LATEST_VERDICTS.
+
+    Without a verdict, one that went through counts as genuine, since most are and nobody
+    reports those. One that was stopped is waiting for someone to look at it.
+    """
+    return func.coalesce(
+        LATEST_VERDICTS.c.verdict,
+        case(
+            (Decision.outcome.in_(STOPPED), literal(Truth.WAITING, String)),
+            else_=literal(PaymentVerdict.GENUINE, String),
+        ),
+    )

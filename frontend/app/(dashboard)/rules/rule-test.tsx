@@ -25,9 +25,19 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { api } from "@/lib/api";
-import { formatNumber, formatPaise, formatPercent } from "@/lib/format";
+import {
+  formatCount,
+  formatNumber,
+  formatPaise,
+  formatPercent,
+} from "@/lib/format";
 import { TIME_RANGES } from "@/lib/labels";
-import type { Outcome, RuleLogic, RuleTestResult } from "@/lib/types";
+import type {
+  Outcome,
+  PaymentTotal,
+  RuleLogic,
+  RuleTestResult,
+} from "@/lib/types";
 
 /** Replays the rule in the form, saved or not, on past events. */
 export function RuleTest({
@@ -147,7 +157,6 @@ function Result({
       </p>
     );
   }
-  const reviewed = result.matched_approved + result.matched_rejected;
 
   return (
     <>
@@ -218,12 +227,8 @@ function Result({
         </Table>
       )}
 
-      {isPayment && result.matched > 0 && (
-        <p className="text-sm">
-          {reviewed === 0
-            ? "Staff haven't reviewed any of the matching payments, so this can't show how many were really fraud."
-            : `Staff have reviewed ${formatNumber(reviewed)} of the matching payments: ${formatNumber(result.matched_rejected)} rejected as fraud and ${formatNumber(result.matched_approved)} approved as genuine.`}
-        </p>
+      {result.verdicts && (
+        <Verdicts matched={result.matched} verdicts={result.verdicts} />
       )}
 
       {result.examples.length > 0 && (
@@ -272,6 +277,53 @@ function Result({
         </div>
       )}
     </>
+  );
+}
+
+function Verdicts({
+  matched,
+  verdicts,
+}: {
+  matched: number;
+  verdicts: NonNullable<RuleTestResult["verdicts"]>;
+}) {
+  const { fraud_stopped, genuine_stopped, fraud_released } = verdicts;
+  if (matched === 0 && fraud_released.payments === 0) return null;
+  const describe = (total: PaymentTotal, kind: string) =>
+    `${formatCount(total.payments, `${kind} payment`)} worth ${formatPaise(total.amount_paise)}`;
+
+  return (
+    <div className="space-y-3">
+      <h3 className="text-sm font-medium">
+        How the matching payments turned out
+      </h3>
+      <dl className="grid grid-cols-3 gap-4 sm:grid-cols-4">
+        <Figure label="Fraud" value={formatNumber(verdicts.matched_fraud)} />
+        <Figure
+          label="Genuine"
+          value={formatNumber(verdicts.matched_genuine)}
+          detail="or nobody reported them"
+        />
+        <Figure
+          label="Not judged yet"
+          value={formatNumber(verdicts.matched_waiting)}
+          detail="held or blocked"
+        />
+      </dl>
+      {fraud_stopped.payments + genuine_stopped.payments > 0 && (
+        <p className="text-sm">
+          Of the payments that went through, this rule would have stopped{" "}
+          {describe(fraud_stopped, "fraudulent")}, and{" "}
+          {describe(genuine_stopped, "genuine")}.
+        </p>
+      )}
+      {fraud_released.payments > 0 && (
+        <p className="text-sm">
+          Of the payments that were stopped, it would have let through{" "}
+          {describe(fraud_released, "fraudulent")}.
+        </p>
+      )}
+    </div>
   );
 }
 

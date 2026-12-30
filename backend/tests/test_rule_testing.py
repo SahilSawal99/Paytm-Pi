@@ -14,6 +14,7 @@ from app.rules.conditions import ConditionGroup, Operator
 from app.rules.fields import RULE_FIELDS, Facts, FieldName
 from app.services import rule_testing
 from app.services.rule_testing import matches_sql
+from tests.conftest import API_KEY
 from tests.test_dashboard_api import held_case, send
 
 pytestmark = pytest.mark.usefixtures("seeded")
@@ -124,7 +125,10 @@ async def test_editing_a_live_rule_replaces_its_old_effect(
     assert (await run(admin, draft(amount, "challenge")))["changed"] == 0
 
 
-async def test_matching_payments_show_how_staff_judged_them(
+MATCHED = ("matched_fraud", "matched_genuine", "matched_waiting")
+
+
+async def test_matching_payments_show_how_they_turned_out(
     client: AsyncClient, analyst: AsyncClient, customer: str
 ) -> None:
     held = {"all": [{"field": "amount_paise", "op": "eq", "value": 2_500_000}]}
@@ -133,9 +137,59 @@ async def test_matching_payments_show_how_staff_judged_them(
     for action in ("approve", "reject", "reject"):
         case_id = await held_case(client, analyst, customer)
         await analyst.post(f"/api/cases/{case_id}/{action}")
+    await held_case(client, analyst, customer)
     after = await run(analyst, body)
-    assert after["matched_approved"] - before["matched_approved"] == 1
-    assert after["matched_rejected"] - before["matched_rejected"] == 2
+    changes = {name: after["verdicts"][name] - before["verdicts"][name] for name in MATCHED}
+    assert changes == {"matched_fraud": 2, "matched_genuine": 1, "matched_waiting": 1}
+    # They were held already, so the rule stops nothing new.
+    assert after["verdicts"]["fraud_stopped"] == before["verdicts"]["fraud_stopped"]
+
+
+async def test_a_rule_shows_what_fraud_it_would_have_stopped(
+    client: AsyncClient, analyst: AsyncClient, customer: str, amount: int
+) -> None:
+    """The reason for testing a rule: would it have caught what got through?"""
+    fraud, corrected, _unreported = [
+        await send(client, customer, amount_paise=amount) for _ in range(3)
+    ]
+    for decision_id, verdict in [(fraud, "fraud"), (corrected, "fraud"), (corrected, "genuine")]:
+        reported = await client.post(
+            "/v1/reports",
+            json={"decision_id": decision_id, "verdict": verdict},
+            headers={"X-API-Key": API_KEY},
+        )
+        assert reported.status_code == 200
+
+    nothing = {"payments": 0, "amount_paise": 0}
+    assert (await run(analyst, draft(amount)))["verdicts"] == {
+        "matched_fraud": 1,
+        "matched_genuine": 2,  # one of them because nobody reported it
+        "matched_waiting": 0,
+        "fraud_stopped": {"payments": 1, "amount_paise": amount},
+        "genuine_stopped": {"payments": 2, "amount_paise": 2 * amount},
+        "fraud_released": nothing,
+    }
+    # An extra check doesn't stop a payment.
+    challenge = (await run(analyst, draft(amount, "challenge")))["verdicts"]
+    assert challenge["matched_fraud"] == 1
+    assert challenge["fraud_stopped"] == challenge["genuine_stopped"] == nothing
+
+
+async def test_loosening_a_rule_shows_what_fraud_it_would_let_through(
+    client: AsyncClient, admin: AsyncClient, customer: str, amount: int
+) -> None:
+    saved = draft(amount) | {"name": f"Test {uuid4()}", "category": "transaction_fraud"}
+    del saved["range"]
+    rule = (await admin.post("/api/rules", json=saved)).json()
+    try:
+        case_id = await held_case(client, admin, customer, amount)
+    finally:
+        await admin.patch(f"/api/rules/{rule['id']}/status", json={"enabled": False})
+    await admin.post(f"/api/cases/{case_id}/reject")
+
+    result = await run(admin, draft(amount + 1, rule_id=rule["id"]))
+    assert result["verdicts"]["matched_fraud"] == 0
+    assert result["verdicts"]["fraud_released"] == {"payments": 1, "amount_paise": amount}
 
 
 async def test_only_the_chosen_type_and_period_are_checked(
@@ -156,7 +210,7 @@ async def test_only_the_chosen_type_and_period_are_checked(
     async with AsyncSession(app.state.engine) as session:
         total = await session.scalar(select(func.count(Event.id)).where(Event.type == "login"))
     assert logins["checked"] == logins["matched"] == total
-    assert logins["case_change"] == 0
+    assert (logins["case_change"], logins["verdicts"]) == (0, None)
 
 
 async def test_events_from_before_a_fact_existed_are_left_out(

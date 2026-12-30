@@ -120,7 +120,7 @@ test("overview counts real events", async ({ page, request }) => {
   await expect(page).toHaveURL("/cases");
 });
 
-for (const path of ["/", "/transactions", "/cases", "/accounts", "/rules", "/audit"]) {
+for (const path of ["/", "/transactions", "/cases", "/accounts", "/rules", "/results", "/audit"]) {
   test(`${path} explains a failed load and recovers`, async ({ page }) => {
     await signInAs(page, "admin");
     await page.route(/\/api\//, (route) =>

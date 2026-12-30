@@ -18,6 +18,23 @@ const dateTime = new Intl.DateTimeFormat("en-IN", {
 export const formatPaise = (paise: number) => rupees.format(paise / 100);
 export const formatNumber = (value: number) => number.format(value);
 export const formatPercent = (ratio: number) => percent.format(ratio);
+
+/** "27%", or a dash without a whole. Says 0% or 100% only when it's exactly that. */
+export function formatShare(part: number, whole: number): string {
+  if (whole === 0) return "–";
+  const ratio = part / whole;
+  if (ratio > 0 && ratio < 0.001) return "Under 0.1%";
+  if (ratio < 1 && ratio > 0.999) return "Over 99.9%";
+  return formatPercent(ratio);
+}
+
+/** "1 payment" or "2 payments". */
+export const formatCount = (count: number, noun: string) =>
+  `${formatNumber(count)} ${noun}${count === 1 ? "" : "s"}`;
+
+export const formatMilliseconds = (value: number | null) =>
+  value === null ? "–" : `${formatNumber(Math.round(value * 10) / 10)} ms`;
+
 /** In the reader's own time zone. */
 export const formatDateTime = (iso: string) => dateTime.format(new Date(iso));
 

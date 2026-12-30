@@ -29,6 +29,35 @@ export type Overview = {
   open_cases: number;
 };
 
+export type PaymentTotal = { payments: number; amount_paise: number };
+
+export type Results = {
+  payments: number;
+  /** Held or blocked, and not approved later. */
+  fraud_stopped: PaymentTotal;
+  /** The other three got through. */
+  fraud_challenged: PaymentTotal;
+  fraud_allowed: PaymentTotal;
+  fraud_approved: PaymentTotal;
+  /** Includes payments that went through and that nobody reported. */
+  genuine: PaymentTotal;
+  genuine_stopped: PaymentTotal;
+  /** Held or blocked, and nobody has said what they were. Not counted above. */
+  waiting: PaymentTotal;
+  half_decided_in_ms: number | null;
+  almost_all_decided_in_ms: number | null;
+  /** Most matches first. */
+  rules: {
+    rule_id: string;
+    name: string;
+    outcome: Outcome;
+    enabled: boolean;
+    fraud: number;
+    genuine: number;
+    waiting: number;
+  }[];
+};
+
 export type TransactionSummary = {
   decision_id: string;
   type: EventType;
@@ -178,8 +207,17 @@ export type RuleTestResult = {
   matched: number;
   changed: number;
   case_change: number;
-  matched_approved: number;
-  matched_rejected: number;
+  /** Only for payments. */
+  verdicts: {
+    matched_fraud: number;
+    matched_genuine: number;
+    matched_waiting: number;
+    /** Went through at the time, but would have been held or blocked. */
+    fraud_stopped: PaymentTotal;
+    genuine_stopped: PaymentTotal;
+    /** Held or blocked at the time, but would have gone through. */
+    fraud_released: PaymentTotal;
+  } | null;
   changes: {
     before: Outcome;
     after: Outcome;

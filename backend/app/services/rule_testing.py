@@ -4,7 +4,8 @@ Every decision stores the facts the rules saw, so a rule can be replayed exactly
 is done in PostgreSQL, so a large test doesn't hold up the process that decides payments.
 """
 
-from collections.abc import Callable
+from collections import defaultdict
+from collections.abc import Callable, Iterable
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -20,28 +21,31 @@ from sqlalchemy import (
     literal,
     or_,
     select,
-    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, array
-from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Case, Customer, Decision, Event
-from app.models.enums import CaseStatus, EventType, Outcome
+from app.models import Customer, Decision, Event
+from app.models.enums import EventType, Outcome
 from app.rules.conditions import ConditionGroup, Operator
 from app.rules.engine import STRENGTH
+from app.schemas.common import PaymentTotal
 from app.schemas.rules import (
     OutcomeChange,
     RuleTestExample,
     RuleTestRequest,
     RuleTestResponse,
+    RuleTestVerdicts,
 )
+from app.services.time_limit import time_limit
+from app.services.verdicts import LATEST_VERDICTS, Truth, truth
 
 EXAMPLES = 10
 TIME_LIMIT_MS = 10_000
-QUERY_CANCELED = "57014"
 
 OUTCOME_OF = {strength: outcome for outcome, strength in STRENGTH.items()}
+# From this strength on, a payment is stopped and opens a case.
+STOPS = STRENGTH[Outcome.HOLD]
 
 _COMPARE: dict[Operator, Callable[[ColumnElement[Any], Decimal], ColumnElement[bool]]] = {
     Operator.LT: lambda fact, value: fact < value,
@@ -53,18 +57,9 @@ _COMPARE: dict[Operator, Callable[[ColumnElement[Any], Decimal], ColumnElement[b
 }
 
 
-class RuleTestTooSlowError(Exception):
-    pass
-
-
 async def run_rule_test(session: AsyncSession, rule: RuleTestRequest) -> RuleTestResponse:
-    await session.execute(text(f"SET LOCAL statement_timeout = {TIME_LIMIT_MS}"))
-    try:
+    async with time_limit(session, TIME_LIMIT_MS):
         return await _replay(session, rule)
-    except DBAPIError as error:
-        if getattr(error.orig, "sqlstate", None) == QUERY_CANCELED:
-            raise RuleTestTooSlowError from None
-        raise
 
 
 async def _replay(session: AsyncSession, rule: RuleTestRequest) -> RuleTestResponse:
@@ -78,14 +73,14 @@ async def _replay(session: AsyncSession, rule: RuleTestRequest) -> RuleTestRespo
             Decision.created_at,
             Event.customer_id,
             Event.amount_paise,
-            Case.status.label("case_status"),
+            truth().label("truth"),
             _has_facts(rule.condition).label("usable"),
             matched.label("matched"),
             before.label("before"),
             after.label("after"),
         )
         .join(Event, Event.id == Decision.event_id)
-        .outerjoin(Case, Case.decision_id == Decision.id)
+        .outerjoin(LATEST_VERDICTS, LATEST_VERDICTS.c.decision_id == Decision.id)
         .where(Event.type == rule.event_type)
     )
     if rule.range.length:
@@ -93,28 +88,24 @@ async def _replay(session: AsyncSession, rule: RuleTestRequest) -> RuleTestRespo
     # Materialized, so the rule is checked once per event in each query below.
     replay = query.cte("replay").prefix_with("MATERIALIZED")
 
-    totals = (
+    same = (replay.c.usable, replay.c.before, replay.c.after, replay.c.matched, replay.c.truth)
+    groups = (
         await session.execute(
             select(
-                replay.c.usable,
-                replay.c.before,
-                replay.c.after,
+                *same,
                 func.count().label("events"),
                 func.coalesce(func.sum(replay.c.amount_paise), 0).label("amount"),
-                func.count().filter(replay.c.matched).label("matched"),
-                func.count()
-                .filter(replay.c.matched, replay.c.case_status == CaseStatus.APPROVED)
-                .label("approved"),
-                func.count()
-                .filter(replay.c.matched, replay.c.case_status == CaseStatus.REJECTED)
-                .label("rejected"),
             )
-            .group_by(replay.c.usable, replay.c.before, replay.c.after)
+            .group_by(*same)
             .order_by(replay.c.before, replay.c.after)
         )
     ).all()
-    skipped = sum(row.events for row in totals if not row.usable)
-    totals = [row for row in totals if row.usable]
+    skipped = sum(row.events for row in groups if not row.usable)
+    groups = [row for row in groups if row.usable]
+    changes = defaultdict(list)
+    for row in groups:
+        if row.before != row.after:
+            changes[row.before, row.after].append(row)
 
     changed = replay.c.before != replay.c.after
     examples = await session.execute(
@@ -125,28 +116,26 @@ async def _replay(session: AsyncSession, rule: RuleTestRequest) -> RuleTestRespo
         .limit(EXAMPLES)
     )
 
-    opens_case = STRENGTH[Outcome.HOLD]
+    is_payment = rule.event_type == EventType.PAYMENT
     return RuleTestResponse(
-        checked=sum(row.events for row in totals),
+        checked=sum(row.events for row in groups),
         skipped=skipped,
-        matched=sum(row.matched for row in totals),
-        changed=sum(row.events for row in totals if row.before != row.after),
+        matched=sum(row.events for row in groups if row.matched),
+        changed=sum(row.events for rows in changes.values() for row in rows),
         case_change=sum(
-            row.events * ((row.after >= opens_case) - (row.before >= opens_case)) for row in totals
+            row.events * ((row.after >= STOPS) - (row.before >= STOPS)) for row in groups
         )
-        if rule.event_type == EventType.PAYMENT
+        if is_payment
         else 0,
-        matched_approved=sum(row.approved for row in totals),
-        matched_rejected=sum(row.rejected for row in totals),
+        verdicts=_verdicts(groups) if is_payment else None,
         changes=[
             OutcomeChange(
-                before=OUTCOME_OF[row.before],
-                after=OUTCOME_OF[row.after],
-                events=row.events,
-                amount_paise=int(row.amount),
+                before=OUTCOME_OF[before],
+                after=OUTCOME_OF[after],
+                events=sum(row.events for row in rows),
+                amount_paise=int(sum(row.amount for row in rows)),
             )
-            for row in totals
-            if row.before != row.after
+            for (before, after), rows in changes.items()
         ],
         examples=[
             RuleTestExample(
@@ -159,6 +148,33 @@ async def _replay(session: AsyncSession, rule: RuleTestRequest) -> RuleTestRespo
             )
             for row in examples
         ],
+    )
+
+
+def _verdicts(groups: Iterable[Any]) -> RuleTestVerdicts:
+    def matched(value: Truth) -> int:
+        return sum(row.events for row in groups if row.matched and row.truth == value)
+
+    def total(value: Truth, *, stopped_before: bool, stopped_after: bool) -> PaymentTotal:
+        rows = [
+            row
+            for row in groups
+            if row.truth == value
+            and (row.before >= STOPS) == stopped_before
+            and (row.after >= STOPS) == stopped_after
+        ]
+        return PaymentTotal(
+            payments=sum(row.events for row in rows),
+            amount_paise=int(sum(row.amount for row in rows)),
+        )
+
+    return RuleTestVerdicts(
+        matched_fraud=matched(Truth.FRAUD),
+        matched_genuine=matched(Truth.GENUINE),
+        matched_waiting=matched(Truth.WAITING),
+        fraud_stopped=total(Truth.FRAUD, stopped_before=False, stopped_after=True),
+        genuine_stopped=total(Truth.GENUINE, stopped_before=False, stopped_after=True),
+        fraud_released=total(Truth.FRAUD, stopped_before=True, stopped_after=False),
     )
 
 

@@ -42,8 +42,10 @@ async def send(client: AsyncClient, customer: str, type: str = "payment", **fiel
     return decision_id
 
 
-async def held_case(client: AsyncClient, reader: AsyncClient, customer: str) -> str:
-    decision_id = await send(client, customer, amount_paise=HELD_AMOUNT)
+async def held_case(
+    client: AsyncClient, reader: AsyncClient, customer: str, amount: int = HELD_AMOUNT
+) -> str:
+    decision_id = await send(client, customer, amount_paise=amount)
     detail = (await reader.get(f"/api/transactions/{decision_id}")).json()
     case_id: str = detail["case"]["id"]
     return case_id
@@ -51,6 +53,7 @@ async def held_case(client: AsyncClient, reader: AsyncClient, customer: str) -> 
 
 PATHS = [
     "/api/overview",
+    "/api/results",
     "/api/transactions",
     f"/api/transactions/{uuid4()}",
     "/api/cases",

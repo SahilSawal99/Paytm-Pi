@@ -1,7 +1,6 @@
 from uuid import UUID
 
 from sqlalchemy import func, select
-from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Case, Customer, Decision, Device, Event, PaymentReview, User
@@ -16,14 +15,7 @@ from app.schemas.dashboard import (
     TransactionDetail,
     TransactionSummary,
 )
-
-# The verdict that counts for each payment that has one.
-LATEST_VERDICTS = (
-    select(PaymentReview.decision_id, PaymentReview.verdict)
-    .ext(distinct_on(PaymentReview.decision_id))
-    .order_by(PaymentReview.decision_id, PaymentReview.id.desc())
-    .subquery()
-)
+from app.services.verdicts import LATEST_VERDICTS
 
 
 class TransactionNotFoundError(Exception):

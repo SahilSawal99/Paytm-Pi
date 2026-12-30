@@ -20,7 +20,8 @@ from app.schemas.rules import (
     RuleUpdate,
 )
 from app.services import rules as service
-from app.services.rule_testing import RuleTestTooSlowError, run_rule_test
+from app.services.rule_testing import run_rule_test
+from app.services.time_limit import TooSlowError
 
 router = APIRouter(tags=["rules"])
 
@@ -89,7 +90,7 @@ async def test_rule(
         return await run_rule_test(session, body)
     except service.RuleNotFoundError:
         _not_found()
-    except RuleTestTooSlowError:
+    except TooSlowError:
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "This test took too long. Please choose a shorter time range.",

@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 from app.models.enums import EventType, Outcome, RuleCategory
 from app.rules.conditions import ConditionGroup, Operator
 from app.rules.fields import RULE_FIELDS, FieldName, Unit
-from app.schemas.common import TimeRange
+from app.schemas.common import PaymentTotal, TimeRange
 
 
 class RuleLogic(BaseModel):
@@ -77,6 +77,20 @@ class RuleTestExample(BaseModel):
     after: Outcome
 
 
+class RuleTestVerdicts(BaseModel):
+    """How the payments turned out. Those that went through count as genuine until reported."""
+
+    matched_fraud: int
+    matched_genuine: int
+    # Held or blocked at the time, and nobody has said what they were.
+    matched_waiting: int
+    # Went through at the time, but would have been held or blocked.
+    fraud_stopped: PaymentTotal
+    genuine_stopped: PaymentTotal
+    # Held or blocked at the time, but would have gone through.
+    fraud_released: PaymentTotal
+
+
 class RuleTestResponse(BaseModel):
     """What a rule would have done, compared with the decisions made at the time."""
 
@@ -87,9 +101,8 @@ class RuleTestResponse(BaseModel):
     changed: int
     # Payments that would have been held or blocked, minus those that were.
     case_change: int
-    # How staff judged the matching payments they have reviewed.
-    matched_approved: int
-    matched_rejected: int
+    # Only for payments.
+    verdicts: RuleTestVerdicts | None
     changes: list[OutcomeChange]
     examples: list[RuleTestExample]
 

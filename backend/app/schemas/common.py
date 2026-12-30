@@ -26,6 +26,11 @@ class TimeRange(StrEnum):
         }.get(self)
 
 
+class PaymentTotal(BaseModel):
+    payments: int
+    amount_paise: int
+
+
 class PageParams(BaseModel):
     page: Annotated[int, Query(ge=1, le=100_000)] = 1
     page_size: Annotated[int, Query(ge=1, le=100)] = 25
