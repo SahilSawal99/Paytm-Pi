@@ -1,6 +1,7 @@
 .env
 .env.*
 !.env.example
+!.env.server.example
 backups/
 .venv/
 __pycache__/

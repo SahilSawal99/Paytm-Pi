@@ -47,7 +47,7 @@ def restore(
     folder: Path = BACKUPS,
 ) -> Restored | None:
     """Returns None if not agreed. If anything fails, the current database stays in place."""
-    check_backup(file)
+    check_backup(settings, file)
     asyncio.run(_check_unused(settings))
 
     current = settings.postgres_db
@@ -83,9 +83,8 @@ def restore(
 def _load(settings: Settings, file: Path, database: str) -> None:
     with file.open("rb") as source:
         run_postgres_tool(
+            settings,
             "pg_restore",
-            "--username",
-            settings.postgres_user,
             "--dbname",
             database,
             "--single-transaction",

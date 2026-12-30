@@ -1,0 +1,8 @@
+# Only what the server runs. Tests and local files stay out.
+*
+!alembic
+!alembic.ini
+!app
+!pyproject.toml
+!uv.lock
+**/__pycache__

@@ -1,0 +1,6 @@
+.next*
+e2e
+node_modules
+playwright.config.ts
+test-results
+*.tsbuildinfo

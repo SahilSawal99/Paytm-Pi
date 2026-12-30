@@ -183,6 +183,7 @@ version of RiskShield is brought up to date.
   and restore only files that you made yourself.
 - `.env` isn't in the backup. Keep a copy of it somewhere safe.
 - Backups are made only when you run the command, on this computer. Old ones are never deleted.
+  A server makes them daily, as [docs/server.md](docs/server.md) explains.
 
 ## Good to know
 
@@ -201,15 +202,18 @@ version of RiskShield is brought up to date.
 - <http://127.0.0.1:8000/health> returns `ok`, `degraded` (Redis is down, decisions still
   work) or `unavailable` with HTTP 503 (PostgreSQL is down).
 
-## Before putting this online
+## Put it on a server
 
-Version 1 is made to run on your own computer. For anything else, at least: serve it over
-HTTPS with `COOKIE_SECURE=true` and your own `ALLOWED_ORIGINS`, and run the backup command
-on a schedule, with copies kept on another computer.
+[docs/server.md](docs/server.md) explains how to run everything on one Linux server, with HTTPS,
+daily backups and limits for each IP address. To try that setup on your own computer, on spare
+ports and with made-up passwords:
+
+```bash
+uv run server/check/check.py
+```
 
 The limit on decisions is for each API key and each running copy of the API, so two copies allow
-twice as much. Requests without a valid key are refused but not limited. Use a proxy or firewall
-in front of the API to limit those by IP address.
+twice as much.
 
 ## Test
 
@@ -219,7 +223,7 @@ touch your data.
 ```bash
 cd backend
 uv run pytest
-uv run ruff check --config pyproject.toml . ../simulator
+uv run ruff check --config pyproject.toml . ../simulator ../server
 uv run mypy
 ```
 
@@ -264,6 +268,7 @@ The API keeps up to 20 database connections open. Requests beyond that wait for 
 | `backend/alembic` | Database migrations |
 | `frontend` | Dashboard |
 | `simulator` | Made-up traffic |
+| `server` | The server's proxy rules, and a check of the whole server setup |
 | `docs` | Tech stack notes, including ideas for later versions |
 
 ## Stop

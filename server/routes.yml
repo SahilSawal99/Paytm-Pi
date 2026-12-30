@@ -1,0 +1,48 @@
+# What the proxy lets through, and how much of it. Limits are for each visitor's IP address:
+# "burst" at once, then "average" per second. Over that, the answer is HTTP 429.
+{{ $site := printf "Host(`%s`)" (env "DOMAIN") }}
+http:
+  routers:
+    # A longer rule wins, so these come before the dashboard.
+    sign-in:
+      rule: "{{ $site }} && Path(`/api/auth/login`)"
+      middlewares: [sign-in-limit, small-requests]
+      service: api
+    dashboard-api:
+      rule: "{{ $site }} && PathPrefix(`/api/`)"
+      middlewares: [dashboard-limit, small-requests]
+      service: api
+    decisions:
+      rule: "{{ $site }} && PathPrefix(`/v1/`)"
+      middlewares: [decisions-limit, small-requests]
+      service: api
+    health:
+      rule: "{{ $site }} && Path(`/health`)"
+      middlewares: [sign-in-limit]
+      service: api
+    dashboard:
+      rule: "{{ $site }}"
+      middlewares: [dashboard-limit]
+      service: web
+
+  middlewares:
+    always-https:
+      headers: { stsSeconds: 31536000 }
+    # Checking a password takes a lot of memory and time.
+    sign-in-limit:
+      rateLimit: { average: 1, burst: 10 }
+    dashboard-limit:
+      rateLimit: { average: 50, burst: 200 }
+    # Twice what one API key may do, so it only stops floods. The API has the exact limit.
+    decisions-limit:
+      rateLimit:
+        average: {{ mul 2 (env "DECISIONS_PER_SECOND" | int) }}
+        burst: {{ mul 2 (env "DECISIONS_PER_SECOND" | int) }}
+    small-requests:
+      buffering: { maxRequestBodyBytes: 100000 }
+
+  services:
+    api:
+      loadBalancer: { servers: [{ url: "http://api:8000" }] }
+    web:
+      loadBalancer: { servers: [{ url: "http://web:3000" }] }

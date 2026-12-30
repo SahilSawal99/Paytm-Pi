@@ -1,0 +1,182 @@
+# All of RiskShield on one server, with HTTPS and daily backups. See docs/server.md.
+# On your own computer, use docker-compose.yml instead.
+name: riskshield-server
+
+x-service: &service
+  restart: unless-stopped
+  init: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging: &logging
+    driver: json-file
+    options: { max-size: 10m, max-file: "3" }
+
+x-settings: &settings
+  POSTGRES_HOST: db
+  POSTGRES_PORT: "5432"
+  POSTGRES_USER: ${POSTGRES_USER:?Set it in .env}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set it in .env}
+  POSTGRES_DB: ${POSTGRES_DB:?Set it in .env}
+  REDIS_URL: redis://redis:6379/0
+  JWT_SECRET: ${JWT_SECRET:?Set it in .env}
+
+services:
+  # The only part that can be reached from outside.
+  proxy:
+    <<: *service
+    image: traefik:v3.8
+    command:
+      - --entrypoints.http.address=:80
+      - --entrypoints.http.http.redirections.entrypoint.to=https
+      - --entrypoints.https.address=:443
+      - --entrypoints.https.http.tls.certresolver=letsencrypt
+      - --entrypoints.https.http.middlewares=always-https@file
+      - --certificatesresolvers.letsencrypt.acme.caserver=${ACME_SERVER:-https://acme-v02.api.letsencrypt.org/directory}
+      - --certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=http
+      - --certificatesresolvers.letsencrypt.acme.storage=/certificates/acme.json
+      - --providers.file.filename=/etc/traefik/routes.yml
+      - --providers.file.watch=false
+      - --ping
+    environment:
+      DOMAIN: ${DOMAIN:?Set it in .env}
+      DECISIONS_PER_SECOND: ${DECISIONS_PER_SECOND:-100}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./server/routes.yml:/etc/traefik/routes.yml:ro
+      - certificates:/certificates
+    cap_add: [NET_BIND_SERVICE]
+    networks: [front]
+    depends_on:
+      api: { condition: service_healthy }
+      web: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: 10s
+
+  web:
+    <<: *service
+    build: frontend
+    networks: [front]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/login').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 30s
+      start_period: 30s
+      start_interval: 1s
+
+  api: &api
+    <<: *service
+    build: { context: backend, target: api }
+    environment:
+      <<: *settings
+      ALLOWED_ORIGINS: '["https://${DOMAIN}"]'
+      COOKIE_SECURE: "true"
+      DECISIONS_PER_SECOND: ${DECISIONS_PER_SECOND:-100}
+      # Believe the visitor's address that the proxy passes on. Nothing else can reach the API.
+      FORWARDED_ALLOW_IPS: "*"
+    networks: [front, data]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+      interval: 30s
+      start_period: 30s
+      start_interval: 1s
+
+  # Brings the database up to date, then stops. Runs before the API at every start.
+  migrate: &once
+    <<: *api
+    command: ["alembic", "upgrade", "head"]
+    environment: *settings
+    restart: "no"
+    networks: [data]
+    healthcheck: { disable: true }
+    depends_on:
+      db: { condition: service_healthy }
+
+  # Only when asked: docker compose run --rm seed
+  seed:
+    <<: *once
+    profiles: [setup]
+    command: ["python", "-m", "app.seed"]
+    environment:
+      <<: *settings
+      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL-}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD-}
+      SEED_ANALYST_EMAIL: ${SEED_ANALYST_EMAIL-}
+      SEED_ANALYST_PASSWORD: ${SEED_ANALYST_PASSWORD-}
+      SEED_API_KEY: ${SEED_API_KEY-}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  backup:
+    <<: *service
+    build: { context: backend, target: backup }
+    environment:
+      <<: *settings
+      POSTGRES_TOOLS: installed
+      BACKUP_DAYS: ${BACKUP_DAYS:-14}
+      BACKUP_BUCKET: ${BACKUP_BUCKET-}
+      RCLONE_CONFIG_ELSEWHERE_TYPE: s3
+      RCLONE_CONFIG_ELSEWHERE_PROVIDER: ${BACKUP_PROVIDER:-Cloudflare}
+      RCLONE_CONFIG_ELSEWHERE_ENDPOINT: ${BACKUP_ENDPOINT-}
+      RCLONE_CONFIG_ELSEWHERE_ACCESS_KEY_ID: ${BACKUP_ACCESS_KEY-}
+      RCLONE_CONFIG_ELSEWHERE_SECRET_ACCESS_KEY: ${BACKUP_SECRET_KEY-}
+      RCLONE_CONFIG_ELSEWHERE_NO_CHECK_BUCKET: "true"
+    volumes:
+      # A plain folder, so removing the containers and their volumes can't remove the backups.
+      - type: bind
+        source: ${BACKUP_FOLDER:-./backups}
+        target: /app/backups
+        bind: { create_host_path: false }
+    networks: [data, outside]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.daily_backup", "--check"]
+      interval: 5m
+      start_period: 2m
+      start_interval: 5s
+
+  db:
+    image: postgres:19
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes: ["pgdata:/var/lib/postgresql"]
+    networks: [data]
+    logging: *logging
+    healthcheck:
+      # Uses TCP so it does not pass during the image's first-run setup.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 30s
+      start_period: 60s
+      start_interval: 1s
+
+  redis:
+    image: redis:8
+    restart: unless-stopped
+    # Keeps recent counters across a restart.
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: ["redisdata:/data"]
+    networks: [data]
+    logging: *logging
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      start_period: 30s
+      start_interval: 1s
+
+networks:
+  front:
+  # The databases can't be reached from the proxy or the dashboard, and can't reach the internet.
+  data: { internal: true }
+  # Only so that backups can be copied elsewhere.
+  outside:
+
+volumes:
+  certificates:
+  pgdata:
+  redisdata:

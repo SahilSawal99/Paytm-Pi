@@ -1,0 +1,430 @@
+# /// script
+# requires-python = ">=3.13"
+# dependencies = ["httpx>=0.28"]
+# ///
+"""Try the whole server setup on your own computer: uv run server/check/check.py
+
+Builds and starts everything in docker-compose.server.yml under another name, on ports 8080 and
+8443, with made-up passwords. Your own data isn't touched, and everything is removed at the end.
+
+    --keep    leave it running, to look around
+"""
+
+import argparse
+import asyncio
+import importlib.util
+import json
+import os
+import random
+import secrets
+import shutil
+import socket
+import ssl
+import subprocess
+import sys
+import tempfile
+import time
+from collections import Counter
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+from uuid import uuid4
+
+import httpx
+
+ROOT = Path(__file__).resolve().parents[2]
+PROJECT = "riskshield-server-check"
+DOMAIN = "riskshield.test"
+SITE = f"https://{DOMAIN}:8443"
+ORIGIN = {"Origin": f"https://{DOMAIN}"}
+# Fails to sign in while claiming to have another address, then prints its real one.
+SIGN_IN_FROM_INSIDE = f"""
+process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";
+fetch("https://{DOMAIN}/api/auth/login", {{
+  method: "POST",
+  headers: {{ "Content-Type": "application/json", "X-Forwarded-For": "203.0.113.9" }},
+  body: JSON.stringify({{ email: "visitor@example.com", password: "guess" }}),
+}}).then(async (answer) => {{
+  const {{ address }} = await require("node:dns/promises").lookup(require("node:os").hostname());
+  console.log(answer.status === 401 ? address : `status ${{answer.status}}`);
+}});
+"""
+
+
+def docker(*command: str) -> list[str]:
+    result = subprocess.run(  # noqa: S603
+        ["docker", *command],  # noqa: S607
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return result.stdout.splitlines()
+
+
+class Server:
+    def __init__(self, folder: Path) -> None:
+        self.folder = folder
+        self.settings = self._write_settings()
+        self.environment = {
+            name: value for name, value in os.environ.items() if name not in self.settings
+        }
+
+    def _write_settings(self) -> dict[str, str]:
+        """The server's template with every value filled in, as docs/server.md describes."""
+        settings = {}
+        for line in (ROOT / ".env.server.example").read_text().splitlines():
+            if line and not line.startswith("#"):
+                name, _, value = line.partition("=")
+                settings[name] = secrets.token_hex(24) if value == "change-me" else value
+        del settings["COMPOSE_FILE"]
+        settings |= {
+            "DOMAIN": DOMAIN,
+            "ACME_SERVER": "https://pebble:14000/dir",
+            "CHECK_FOLDER": str(self.folder),
+            "BACKUP_FOLDER": str(self.folder / "backups"),
+            "BACKUP_BUCKET": "riskshield",
+            "BACKUP_ENDPOINT": "http://storage:9000",
+            "BACKUP_PROVIDER": "Rclone",
+            "BACKUP_ACCESS_KEY": secrets.token_hex(8),
+            "BACKUP_SECRET_KEY": secrets.token_hex(16),
+        }
+        lines = [f"{name}={value}\n" for name, value in settings.items()]
+        (self.folder / "env").write_text("".join(lines))
+        return settings
+
+    def compose(self, *command: str, check: bool = True, quiet: bool = True) -> str:
+        result = subprocess.run(  # noqa: S603
+            [
+                *("docker", "compose", "--project-name", PROJECT),
+                *("--env-file", str(self.folder / "env")),
+                *("--file", "docker-compose.server.yml"),
+                *("--file", "server/check/docker-compose.yml"),
+                *command,
+            ],
+            cwd=ROOT,
+            env=self.environment,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE if quiet else None,
+            stderr=subprocess.PIPE if quiet else None,
+            text=True,
+            check=False,
+        )
+        if check and result.returncode != 0:
+            raise RuntimeError(f"{' '.join(command)} failed\n{result.stdout}\n{result.stderr}")
+        return (result.stdout or "") + (result.stderr or "")
+
+    def sql(self, query: str) -> str:
+        user, database = self.settings["POSTGRES_USER"], self.settings["POSTGRES_DB"]
+        command = ["psql", "-U", user, "-d", database, "-Atc", query]
+        return self.compose("exec", "-T", "db", *command).strip()
+
+    def containers(self) -> list[dict[str, Any]]:
+        lines = self.compose("ps", "--format", "json").splitlines()
+        return [json.loads(line) for line in lines if line.startswith("{")]
+
+
+class Report:
+    def __init__(self) -> None:
+        self.failed = 0
+
+    def __call__(self, what: str, ok: object, found: object = "") -> None:
+        self.failed += not ok
+        print(f"{'ok    ' if ok else 'FAILED'}  {what}{'' if ok else f'  (found: {found})'}")
+
+
+def pretend_the_domain_is_here() -> None:
+    real = socket.getaddrinfo
+
+    def look_up(host: Any, *args: Any, **kwargs: Any) -> Any:
+        return real("127.0.0.1" if host in (DOMAIN, DOMAIN.encode()) else host, *args, **kwargs)
+
+    socket.getaddrinfo = look_up
+
+
+def trust_only_the_test_authority() -> ssl.SSLContext:
+    """So a self-made certificate would be refused, as it is by a browser."""
+    # Pebble's own address uses a certificate for "localhost" that nothing trusts.
+    answer = httpx.get("https://localhost:15000/roots/0", verify=False)  # noqa: S501
+    return ssl.create_default_context(cadata=answer.text)
+
+
+def load_simulator() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("simulator_run", ROOT / "simulator" / "run.py")
+    if not spec or not spec.loader:
+        raise RuntimeError("The simulator is missing.")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+async def wait_for_certificate(client: httpx.AsyncClient) -> bool:
+    for _ in range(60):
+        try:
+            return (await client.get("/health")).status_code == 200
+        except httpx.TransportError:
+            await asyncio.sleep(0.5)
+    return False
+
+
+async def sign_in(client: httpx.AsyncClient, server: Server) -> httpx.Response:
+    body = {
+        "email": server.settings["SEED_ADMIN_EMAIL"],
+        "password": server.settings["SEED_ADMIN_PASSWORD"],
+    }
+    return await client.post("/api/auth/login", json=body, headers=ORIGIN)
+
+
+def decision(customer: str) -> dict[str, Any]:
+    return {
+        "type": "login",
+        "success": True,
+        "customer_id": customer,
+        "device_id": f"dev_{customer}",
+        "occurred_at": "2026-01-01T00:00:00Z",
+    }
+
+
+async def check_front_door(client: httpx.AsyncClient, server: Server, report: Report) -> None:
+    plain = await client.get(f"http://{DOMAIN}:8080/login")
+    location = plain.headers.get("location", "")
+    report("http goes to https", plain.is_redirect and location.startswith("https://"), location)
+    report("the certificate is trusted for this address", await wait_for_certificate(client))
+
+    page = await client.get("/login")
+    report("the dashboard opens", page.status_code == 200, page.status_code)
+    report("browsers are told to always use https", "strict-transport-security" in page.headers)
+    # The page starts as a loading screen, which then moves on.
+    signed_out = (await client.get("/")).text
+    moves_on = "NEXT_REDIRECT;replace;/login" in signed_out and "Sign out" not in signed_out
+    report("signed-out visitors only get sent to the sign-in page", moves_on)
+    for path in ("/docs", "/openapi.json"):
+        status = (await client.get(path)).status_code
+        report(f"{path} isn't public", status in (307, 404), status)
+
+    published = [
+        (container["Service"], port["PublishedPort"])
+        for container in server.containers()
+        for port in container["Publishers"] or []
+        if port["PublishedPort"]
+    ]
+    services = {service for service, _ in published} - {"pebble"}
+    report("only the proxy can be reached from outside", services == {"proxy"}, published)
+    users = {
+        name: server.compose("exec", "-T", name, "id", "-u").strip()
+        for name in ("api", "web", "backup")
+    }
+    report("our code doesn't run as root", "0" not in users.values(), users)
+
+
+async def check_sign_in(client: httpx.AsyncClient, server: Server, report: Report) -> None:
+    answer = await sign_in(client, server)
+    report("the admin can sign in", answer.status_code == 200, answer.text)
+    cookie = answer.headers.get("set-cookie", "").lower()
+    report("the cookie is https-only", "secure" in cookie and "httponly" in cookie, cookie)
+    home = await client.get("/")
+    works = home.status_code == 200 and server.settings["SEED_ADMIN_EMAIL"] in home.text
+    report("the dashboard shows who is signed in", works, home.status_code)
+
+    # Docker on a Mac gives every visitor the same address, so sign in from a known container.
+    visitor = server.compose(
+        "exec", "-T", "web", "node", "--no-warnings", "-e", SIGN_IN_FROM_INSIDE
+    ).strip()
+    address = server.sql("SELECT host(ip) FROM audit_log ORDER BY created_at DESC LIMIT 1")
+    report("the audit log has the visitor's real address", address == visitor, (address, visitor))
+    other_site = await client.post("/api/auth/logout", headers={"Origin": "https://evil.example"})
+    report("other websites can't act for them", other_site.status_code == 403)
+
+
+async def check_decisions(client: httpx.AsyncClient, server: Server, report: Report) -> None:
+    simulator = load_simulator()
+    rng = random.Random(5)  # noqa: S311
+    stories = simulator.plan(rng, normal=300, attacks=12)
+    key = server.settings["SEED_API_KEY"]
+    started = time.monotonic()
+    await simulator.simulate(client, key, stories, rng, show=lambda _: None)
+    seconds = time.monotonic() - started
+    attacks = [story for story in stories if story.attack]
+    ordinary = [story for story in stories if not story.attack]
+    caught = sum(story.caught for story in attacks)
+    stopped = sum(story.disturbed for story in ordinary)
+    report("the simulator's attacks are all caught", caught == len(attacks), caught)
+    report("ordinary activity isn't stopped", stopped == 0, stopped)
+    timing = server.sql(
+        "SELECT round(percentile_cont(0.5) WITHIN GROUP (ORDER BY latency_ms)::numeric, 1),"
+        " round(percentile_cont(0.99) WITHIN GROUP (ORDER BY latency_ms)::numeric, 1)"
+        " FROM decisions"
+    ).split("|")
+    print(f"        {sum(len(s.events) for s in stories)} decisions in {seconds:.0f} seconds.")
+    print(f"        Half took under {timing[0]} ms in the API, 99% under {timing[1]} ms.")
+
+
+async def flood(
+    client: httpx.AsyncClient, times: int, path: str, headers: dict[str, str], body: Any
+) -> Counter[int]:
+    async def one() -> int:
+        extra = {"Idempotency-Key": uuid4().hex}
+        return (await client.post(path, json=body, headers=headers | extra)).status_code
+
+    return Counter(await asyncio.gather(*(one() for _ in range(times))))
+
+
+async def check_floods(client: httpx.AsyncClient, server: Server, report: Report) -> None:
+    key = {"X-API-Key": server.settings["SEED_API_KEY"]}
+    await asyncio.sleep(2)  # The simulator may have just used up what the key is allowed.
+    found = await flood(client, 90, "/v1/decisions", key, decision("cust_burst"))
+    report("90 decisions at once are all answered", found == {200: 90}, found)
+
+    started = time.monotonic()
+    found = await flood(client, 1500, "/v1/decisions", {"X-API-Key": "wrong"}, decision("c"))
+    # 200 at once and 200 a second, with a little room for timing.
+    most = 200 * (time.monotonic() - started + 1) * 1.1
+    expected = found.keys() == {401, 429} and found[401] <= most
+    report("a flood with a wrong key is held to the limit", expected, (found, most))
+
+    wrong = {"email": "nobody@example.com", "password": "guess"}
+    found = await flood(client, 60, "/api/auth/login", ORIGIN, wrong)
+    report("a flood of sign-ins is cut off", found[429] >= 45, found)
+
+    big = await client.post("/v1/decisions", headers=key, content=b"x" * 200_000)
+    report("very large requests are refused", big.status_code == 413, big.status_code)
+
+    await asyncio.sleep(2)
+    health = await client.get("/health")
+    report("everything still works afterwards", health.json().get("status") == "ok", health.text)
+
+
+def check_backups(server: Server, report: Report) -> None:
+    here, there = server.folder / "backups", server.folder / "storage" / "riskshield"
+    before = server.sql("SELECT count(*), max(received_at) FROM events")
+    server.compose("exec", "-T", "backup", "python", "-m", "app.backup")
+    newest = max(here.glob("*.dump"))
+    # It looks for files to copy when it starts, and then once a day.
+    server.compose("restart", "backup")
+    for _ in range(60):
+        if (there / newest.name).exists():
+            break
+        time.sleep(0.5)
+    copied = (there / newest.name).exists() and (
+        (there / newest.name).read_bytes() == newest.read_bytes()
+    )
+    report("the backup is copied to the other storage, byte for byte", copied)
+    for _ in range(60):
+        health = {c["Service"]: c["Health"] for c in server.containers()}
+        if health["backup"] != "starting":
+            break
+        time.sleep(0.5)
+    report("the backup job says it is healthy", health["backup"] == "healthy", health)
+
+    server.sql("DELETE FROM transfers; DELETE FROM case_notes; DELETE FROM cases")
+    server.sql("DELETE FROM decisions; DELETE FROM events")
+    restore = ["run", "--rm", "-T", "backup", "python", "-m", "app.restore"]
+    refused = server.compose(*restore, "--yes", f"/app/backups/{newest.name}", check=False)
+    report("a restore is refused while the API runs", "Stop the API" in refused, refused)
+
+    server.compose("stop", "api")
+    # As on a new server, where only the copy elsewhere is left.
+    newest.unlink()
+    server.compose(
+        *("run", "--rm", "-T", "backup", "rclone", "copy", "elsewhere:riskshield", "/app/backups")
+    )
+    server.compose(*restore, "--yes", f"/app/backups/{newest.name}")
+    after = server.sql("SELECT count(*), max(received_at) FROM events")
+    report("lost events are back after a restore", before == after, (before, after))
+    server.compose("up", "--detach", "--wait", "--no-build")
+
+
+async def check_restarts(client: httpx.AsyncClient, server: Server, report: Report) -> None:
+    signed_in = await sign_in(client, server)
+    report("staff can sign in after the restore", signed_in.status_code == 200, signed_in.text)
+
+    [api] = [c["ID"] for c in server.containers() if c["Service"] == "api"]
+    crash = "import os; os.kill(-1, 9)"
+    server.compose("exec", "-T", "api", "python", "-c", crash, check=False)
+    works = await wait_for_api(client)
+    restarts = docker("inspect", "--format", "{{.RestartCount}}", api)
+    report("the API comes back by itself after a crash", works and restarts == ["1"], restarts)
+
+    before = server.sql("SELECT count(*) FROM events")
+    server.compose("down")
+    server.compose("up", "--detach", "--wait", "--no-build")
+    after = server.sql("SELECT count(*) FROM events")
+    report("the data is still there after everything restarts", before == after, (before, after))
+    me = await client.get("/api/auth/me")
+    report("staff are still signed in", me.status_code == 200, me.status_code)
+
+
+async def wait_for_api(client: httpx.AsyncClient) -> bool:
+    for _ in range(60):
+        await asyncio.sleep(0.5)
+        try:
+            if (await client.get("/health")).status_code == 200:
+                return True
+        except httpx.TransportError:
+            pass
+    return False
+
+
+def show_memory(server: Server) -> None:
+    ids = [container["ID"] for container in server.containers()]
+    print("\nMemory in use:")
+    for line in sorted(docker("stats", "--no-stream", "--format", "{{.Name}} {{.MemUsage}}", *ids)):
+        name, used, *_ = line.split()
+        print(f"  {name.removeprefix(PROJECT + '-').removesuffix('-1'):<10}{used:>12}")
+
+
+async def run_checks(server: Server, report: Report) -> None:
+    pretend_the_domain_is_here()
+    limits = httpx.Limits(max_connections=50)
+    async with httpx.AsyncClient(
+        base_url=SITE, verify=trust_only_the_test_authority(), timeout=30, limits=limits
+    ) as client:
+        await check_front_door(client, server, report)
+        await check_sign_in(client, server, report)
+        await check_decisions(client, server, report)
+        await check_floods(client, server, report)
+        check_backups(server, report)
+        show_memory(server)
+    # Pebble makes a new authority each time it starts, so the last part can't check who signed.
+    async with httpx.AsyncClient(base_url=SITE, verify=False, timeout=30) as client:  # noqa: S501
+        await check_restarts(client, server, report)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Try the server setup on your own computer.")
+    parser.add_argument("--keep", action="store_true", help="leave it running at the end")
+    keep = parser.parse_args().keep
+
+    folder = Path(tempfile.mkdtemp(prefix="riskshield-check-")).resolve()
+    (folder / "backups").mkdir(mode=0o700)
+    (folder / "storage" / "riskshield").mkdir(parents=True)
+    server, report = Server(folder), Report()
+    print("Building. The first time takes a few minutes.")
+    try:
+        server.compose("build")
+        server.compose("create", "pebble")
+        server.compose("cp", "pebble:/test/certs/pebble.minica.pem", str(folder / "pebble.pem"))
+        started = time.monotonic()
+        server.compose("up", "--detach", "--wait")
+        server.compose("run", "--rm", "-T", "seed")
+        print(f"Started in {time.monotonic() - started:.0f} seconds.\n")
+        asyncio.run(run_checks(server, report))
+    except BaseException:
+        print(server.compose("ps", "--all", check=False))
+        print(server.compose("logs", "--tail", "15", check=False))
+        raise
+    finally:
+        if keep:
+            print(f"\nStill running at {SITE}. Settings: {folder / 'env'}")
+        else:
+            # The profile makes it remove the one-time "seed" step as well.
+            server.compose(
+                *("--profile", "setup", "down", "--volumes", "--rmi", "local"), check=False
+            )
+            shutil.rmtree(folder, ignore_errors=True)
+    print(f"\n{f'{report.failed} FAILED' if report.failed else 'Everything works.'}")
+    sys.exit(1 if report.failed else 0)
+
+
+if __name__ == "__main__":
+    main()

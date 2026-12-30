@@ -94,8 +94,7 @@ def structure(settings: Settings, folder: Path) -> str:
     """Tables, constraints, indexes, functions and triggers."""
     file = folder / uuid4().hex
     with file.open("wb") as output:
-        options = ["--schema-only", "--username", settings.postgres_user]
-        run_postgres_tool("pg_dump", *options, settings.postgres_db, output=output)
+        run_postgres_tool(settings, "pg_dump", "--schema-only", settings.postgres_db, output=output)
     lines = []
     for line in file.read_text().splitlines():
         if line.startswith(("\\restrict", "\\unrestrict")):
@@ -378,14 +377,14 @@ def test_a_folder_that_cannot_be_written_is_explained(own: Settings, tmp_path: P
 
 
 def test_docker_problems_are_not_blamed_on_the_file(
-    backup: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    own: Settings, backup: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("COMPOSE_PROJECT_NAME", "riskshield-not-running")
-    with pytest.raises(BackupError, match="Docker couldn't run pg_restore"):
-        check_backup(backup)
+    with pytest.raises(BackupError, match="Couldn't run pg_restore: service"):
+        check_backup(own, backup)
     monkeypatch.setenv("PATH", str(tmp_path))
-    with pytest.raises(BackupError, match="Is Docker installed"):
-        check_backup(backup)
+    with pytest.raises(BackupError, match="The docker command wasn't found"):
+        check_backup(own, backup)
 
 
 def test_the_comparison_is_readable() -> None:

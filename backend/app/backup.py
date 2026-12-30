@@ -4,6 +4,7 @@ Safe to run while the app is in use. The file goes in the backups folder and hol
 except who is signed in. Put it back with app.restore.
 """
 
+import os
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -38,9 +39,8 @@ def save_backup(
         partial.touch(mode=0o600, exist_ok=False)
         with partial.open("wb") as output:
             run_postgres_tool(
+                settings,
                 "pg_dump",
-                "--username",
-                settings.postgres_user,
                 "--format=custom",
                 "--no-owner",
                 "--no-privileges",
@@ -49,7 +49,7 @@ def save_backup(
                 database or settings.postgres_db,
                 output=output,
             )
-        check_backup(partial)
+        check_backup(settings, partial)
         partial.rename(file)
     except OSError as error:
         raise BackupError(f"Can't write to {folder}: {error.strerror}.") from error
@@ -58,11 +58,11 @@ def save_backup(
     return file
 
 
-def check_backup(file: Path) -> None:
+def check_backup(settings: Settings, file: Path) -> None:
     """Read all of it, which finds missing and damaged parts, without touching a database."""
     try:
         with file.open("rb") as source:
-            run_postgres_tool("pg_restore", "--file=/dev/null", source=source)
+            run_postgres_tool(settings, "pg_restore", "--file=/dev/null", source=source)
     except OSError as error:
         raise BackupError(f"Can't read {file}: {error.strerror}.") from error
     except PostgresToolError as error:
@@ -70,26 +70,41 @@ def check_backup(file: Path) -> None:
 
 
 def run_postgres_tool(
-    *command: str, source: IO[bytes] | None = None, output: IO[bytes] | None = None
+    settings: Settings,
+    *command: str,
+    source: IO[bytes] | None = None,
+    output: IO[bytes] | None = None,
 ) -> None:
-    """Run it inside the database's container, so its version always matches."""
+    environment = {"PGUSER": settings.postgres_user}
+    if settings.postgres_tools == "installed":
+        environment |= {
+            "PGHOST": settings.postgres_host,
+            "PGPORT": str(settings.postgres_port),
+            "PGPASSWORD": settings.postgres_password.get_secret_value(),
+        }
+        full_command = list(command)
+    else:
+        # In the database's own container the version always matches, and no password is needed.
+        options = [f"--env={name}={value}" for name, value in environment.items()]
+        full_command = ["docker", "compose", "exec", "-T", *options, "db", *command]
     try:
         result = subprocess.run(  # noqa: S603
-            ["docker", "compose", "exec", "-T", "db", *command],  # noqa: S607
+            full_command,
             cwd=REPO_ROOT,
+            env=os.environ | environment,
             stdin=source or subprocess.DEVNULL,
             stdout=output or subprocess.DEVNULL,
             stderr=subprocess.PIPE,
             check=False,
         )
     except FileNotFoundError:
-        raise BackupError("The docker command wasn't found. Is Docker installed?") from None
+        raise BackupError(f"The {full_command[0]} command wasn't found. Is it installed?") from None
     if result.returncode != 0:
         # Only the first line, because later ones can quote customer data.
         reason = result.stderr.decode(errors="replace").strip().partition("\n")[0]
         if reason.startswith(f"{command[0]}: "):
             raise PostgresToolError(reason)
-        raise BackupError(f"Docker couldn't run {command[0]}: {reason or 'no reason given'}")
+        raise BackupError(f"Couldn't run {command[0]}: {reason or 'no reason given'}")
 
 
 def main() -> None:

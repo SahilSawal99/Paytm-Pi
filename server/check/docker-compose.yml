@@ -1,0 +1,26 @@
+# Added to docker-compose.server.yml by check.py: spare ports, and stand-ins for the internet.
+services:
+  proxy:
+    ports: !override ["127.0.0.1:8080:80", "127.0.0.1:8443:443"]
+    environment:
+      LEGO_CA_CERTIFICATES: /pebble.pem
+    volumes: ["${CHECK_FOLDER}/pebble.pem:/pebble.pem:ro"]
+    networks:
+      front: { aliases: ["${DOMAIN}"] }
+    depends_on: [pebble]
+
+  # Let's Encrypt's test server. It visits the domain to check it, as the real one does.
+  pebble:
+    image: ghcr.io/letsencrypt/pebble:latest
+    command: ["-config", "/pebble.json"]
+    environment: { PEBBLE_VA_NOSLEEP: "1" }
+    volumes: ["./server/check/pebble.json:/pebble.json:ro"]
+    ports: ["127.0.0.1:15000:15000"]
+    networks: [front]
+
+  # Stands in for Cloudflare R2.
+  storage:
+    image: rclone/rclone:latest
+    command: ["serve", "s3", "/data", "--addr=:9000", "--auth-key=${BACKUP_ACCESS_KEY},${BACKUP_SECRET_KEY}"]
+    volumes: ["${CHECK_FOLDER}/storage:/data"]
+    networks: [outside]

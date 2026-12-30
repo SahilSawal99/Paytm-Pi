@@ -5,6 +5,8 @@ import { BACKEND_URL } from "./lib/backend-url";
 const nextConfig: NextConfig = {
   // Browser tests build into their own folder, so they never replace your build.
   distDir: process.env.NEXT_DIST_DIR ?? ".next",
+  // For the container, only the files that the server needs.
+  output: process.env.NEXT_OUTPUT === "standalone" ? "standalone" : undefined,
   poweredByHeader: false,
   // Account IDs stay out of the terminal, as they do in the API's log.
   logging: {

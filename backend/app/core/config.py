@@ -1,5 +1,6 @@
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -20,6 +21,9 @@ class Settings(BaseSettings):
     postgres_host: str = "127.0.0.1"
     postgres_port: int = 5434
     redis_url: str = "redis://127.0.0.1:6380/0"
+    # Where pg_dump and pg_restore are: in the database's container, or beside this code, as in the
+    # server's backup container.
+    postgres_tools: Literal["container", "installed"] = "container"
 
     jwt_secret: SecretStr = Field(min_length=32)
     session_hours: int = Field(default=8, ge=1, le=24)
@@ -53,6 +57,17 @@ class SeedSettings(BaseSettings):
     seed_analyst_password: SecretStr = Field(min_length=12)
     # Used by the simulator and for trying the decision API by hand.
     seed_api_key: SecretStr = Field(min_length=32)
+
+
+class BackupSettings(BaseSettings):
+    """For the server's daily backup."""
+
+    model_config = ENV_FILE
+
+    # Files older than this are removed from the server.
+    backup_days: int = Field(default=14, ge=1)
+    # Where the copies go. Empty means no copies.
+    backup_bucket: str = ""
 
 
 @lru_cache
