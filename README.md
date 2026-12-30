@@ -218,7 +218,8 @@ Results on a laptop with other apps open. The target is 99% of decisions in unde
 | Customers paying the busy shop | 5.4 ms | 7.9 ms |
 | The busy shop paying a supplier | 16.9 ms | 23.5 ms |
 
-These are the middle of three runs. The 99% figures vary: 10 at once ranged from 30 to 41 ms.
+These are the middle of three runs. The 99% figures depend on what else the computer is doing:
+10 at once was usually between 27 and 45 ms, but reached 76 ms while a browser was busy.
 A payment by an account takes longer the more payments that account received in the last 24
 hours, because they are added up each time.
 
