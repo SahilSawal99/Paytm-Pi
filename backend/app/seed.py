@@ -1,18 +1,78 @@
-"""Create the first admin and analyst: uv run python -m app.seed
+"""Create the first accounts, API key and rules: uv run python -m app.seed
 
-Safe to run again. Accounts that already exist are left as they are.
+Safe to run again. Anything that already exists is left as it is.
 """
 
 import asyncio
 
+from pydantic import SecretStr
+from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.decisions import hash_api_key
 from app.core.config import SeedSettings, get_settings
 from app.core.database import create_engine
 from app.core.security import hash_password
-from app.models import User
-from app.models.enums import Role
+from app.models import ApiKey, Rule, User
+from app.models.enums import EventType, Outcome, Role, RuleCategory
+from app.rules.conditions import Condition, ConditionGroup, Operator
+from app.rules.fields import FieldName
+from app.schemas.rules import RuleCreate
+from app.services.rules import add_rule
+
+RUPEE = 100  # paise
+
+SEED_RULES = [
+    RuleCreate(
+        name="New device, large amount",
+        category=RuleCategory.ACCOUNT_TAKEOVER,
+        event_type=EventType.PAYMENT,
+        condition=ConditionGroup(
+            all=[
+                Condition(field=FieldName.DEVICE_AGE_HOURS, op=Operator.LT, value=24),
+                Condition(field=FieldName.AMOUNT_PAISE, op=Operator.GTE, value=20_000 * RUPEE),
+            ]
+        ),
+        outcome=Outcome.HOLD,
+    ),
+    RuleCreate(
+        name="Repeated failed logins",
+        category=RuleCategory.ACCOUNT_TAKEOVER,
+        event_type=EventType.PAYMENT,
+        condition=ConditionGroup(
+            all=[Condition(field=FieldName.FAILED_LOGINS_30M, op=Operator.GTE, value=5)]
+        ),
+        outcome=Outcome.HOLD,
+    ),
+    RuleCreate(
+        name="Many accounts on one device",
+        category=RuleCategory.PROMO_ABUSE,
+        event_type=EventType.PROMO,
+        condition=ConditionGroup(
+            all=[Condition(field=FieldName.ACCOUNTS_ON_DEVICE_24H, op=Operator.GTE, value=5)]
+        ),
+        outcome=Outcome.BLOCK,
+    ),
+    RuleCreate(
+        name="High amount",
+        category=RuleCategory.TRANSACTION_FRAUD,
+        event_type=EventType.PAYMENT,
+        condition=ConditionGroup(
+            all=[Condition(field=FieldName.AMOUNT_PAISE, op=Operator.GTE, value=50_000 * RUPEE)]
+        ),
+        outcome=Outcome.CHALLENGE,
+    ),
+    RuleCreate(
+        name="Too many payments",
+        category=RuleCategory.TRANSACTION_FRAUD,
+        event_type=EventType.PAYMENT,
+        condition=ConditionGroup(
+            all=[Condition(field=FieldName.PAYMENTS_10M, op=Operator.GT, value=10)]
+        ),
+        outcome=Outcome.BLOCK,
+    ),
+]
 
 
 async def seed_users(session: AsyncSession, seed: SeedSettings) -> dict[str, bool]:
@@ -24,11 +84,10 @@ async def seed_users(session: AsyncSession, seed: SeedSettings) -> dict[str, boo
     created: dict[str, bool] = {}
     for raw_email, password, role in accounts:
         email = raw_email.strip().lower()
+        password_hash = hash_password(password.get_secret_value())
         result = await session.scalar(
             insert(User)
-            .values(
-                email=email, password_hash=hash_password(password.get_secret_value()), role=role
-            )
+            .values(email=email, password_hash=password_hash, role=role)
             .on_conflict_do_nothing(index_elements=[User.email])
             .returning(User.id)
         )
@@ -36,12 +95,41 @@ async def seed_users(session: AsyncSession, seed: SeedSettings) -> dict[str, boo
     return created
 
 
+async def seed_api_key(session: AsyncSession, key: SecretStr) -> bool:
+    result = await session.scalar(
+        insert(ApiKey)
+        .values(name="simulator", key_hash=hash_api_key(key.get_secret_value()))
+        .on_conflict_do_nothing(index_elements=[ApiKey.name])
+        .returning(ApiKey.id)
+    )
+    return result is not None
+
+
+async def seed_rules(session: AsyncSession) -> bool:
+    """Only into an empty table, so rules an admin has renamed don't come back."""
+    if await session.scalar(select(Rule.id).limit(1)):
+        return False
+    for rule in SEED_RULES:
+        await add_rule(session, rule, changed_by=None)
+    return True
+
+
+async def seed_all(session: AsyncSession, seed: SeedSettings) -> dict[str, bool]:
+    """Returns each item and whether it was created."""
+    return {
+        **await seed_users(session, seed),
+        "API key 'simulator'": await seed_api_key(session, seed.seed_api_key),
+        f"{len(SEED_RULES)} starter rules": await seed_rules(session),
+    }
+
+
 async def main() -> None:
     engine = create_engine(get_settings().database_url)
     async with AsyncSession(engine) as session, session.begin():
-        for email, created in (await seed_users(session, SeedSettings())).items():
-            print(f"{email}: {'created' if created else 'already exists, unchanged'}")
+        results = await seed_all(session, SeedSettings())
     await engine.dispose()
+    for item, created in results.items():
+        print(f"{item}: {'created' if created else 'already there, unchanged'}")
 
 
 if __name__ == "__main__":

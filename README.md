@@ -3,7 +3,8 @@
 A fraud decision platform. It scores payment, login, signup and promo events and
 returns allow, challenge, hold or block, with reasons. All data is synthetic.
 
-Version 1 is being built in steps. So far: database, health check and staff login.
+Version 1 is being built in steps. So far: database, health check, staff login,
+the decision API and rules. Dashboard pages and the simulator come next.
 
 ## What you need
 
@@ -23,7 +24,7 @@ docker compose up -d --wait   # PostgreSQL on 5434, Redis on 6380
 cd backend
 uv sync
 uv run alembic upgrade head
-uv run python -m app.seed     # creates one admin and one analyst
+uv run python -m app.seed     # one admin, one analyst, an API key and five rules
 
 cd ../frontend
 npm ci
@@ -49,11 +50,45 @@ grep SEED_ .env
 
 API docs are at <http://127.0.0.1:8000/docs>.
 
+## Ask for a decision
+
+From the repository root, with the API running:
+
+```bash
+KEY=$(grep '^SEED_API_KEY=' .env | cut -d= -f2)
+curl -s http://127.0.0.1:8000/v1/decisions \
+  -H "X-API-Key: $KEY" \
+  -H "Idempotency-Key: demo-1" \
+  -H "Content-Type: application/json" \
+  -d '{"type": "payment", "customer_id": "cust_demo", "device_id": "dev_demo",
+       "amount_paise": 2500000, "payee_id": "payee_7",
+       "occurred_at": "2026-12-30T10:00:00Z"}'
+```
+
+The answer is `hold`, because ₹25,000 from a brand-new device matches a rule. Run it
+again and you get the same `decision_id`. Change the amount but keep the key and you
+get HTTP 409.
+
+`type` can also be `login` (with `success`), `signup` or `promo` (with `promo_code`).
+
+| Starter rule | When | Outcome |
+| --- | --- | --- |
+| New device, large amount | Device used under 24 hours by this customer, ₹20,000 or more | Hold |
+| Repeated failed logins | 5 or more in 30 minutes, then a payment | Hold |
+| Many accounts on one device | Promo used, 5 or more accounts in 24 hours | Block |
+| High amount | ₹50,000 or more | Challenge |
+| Too many payments | More than 10 in 10 minutes | Block |
+
+If several rules match, the strongest wins: block, hold, challenge, allow. Held and
+blocked payments open a case.
+
 ## Good to know
 
 - Five wrong passwords in a row lock an email for up to 15 minutes.
 - A session lasts 8 hours. Disabling a user ends their access at once.
-- Changing a `SEED_` password in `.env` doesn't change an account that already exists.
+- Changing a `SEED_` password or key in `.env` doesn't change one that already exists.
+- Counts such as "payments in 10 minutes" come from Redis. PostgreSQL takes over while
+  Redis is down, and until Redis has a full window of data again.
 - `/health` returns `ok`, `degraded` (Redis is down, the service still works) or
   `unavailable` with HTTP 503 (PostgreSQL is down).
 

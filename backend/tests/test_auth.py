@@ -182,6 +182,7 @@ async def test_seed_creates_both_roles_once(session: AsyncSession) -> None:
         seed_admin_password=PASSWORD,
         seed_analyst_email="seed-analyst@example.com",
         seed_analyst_password=PASSWORD,
+        seed_api_key="k" * 32,
     )
     assert set((await seed_users(session, seed)).values()) == {True}
     assert set((await seed_users(session, seed)).values()) == {False}

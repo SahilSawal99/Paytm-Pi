@@ -10,7 +10,7 @@ from alembic import command
 from app.core.config import SeedSettings, Settings
 from app.core.database import create_engine
 from app.main import create_app
-from app.seed import seed_users
+from app.seed import seed_all
 from tests.conftest import alembic_config
 from tests.databases import recreate_database
 
@@ -18,7 +18,7 @@ from tests.databases import recreate_database
 async def seed(settings: Settings) -> None:
     engine = create_engine(settings.database_url)
     async with AsyncSession(engine) as session, session.begin():
-        await seed_users(session, SeedSettings())
+        await seed_all(session, SeedSettings())
     await engine.dispose()
 
 

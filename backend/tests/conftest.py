@@ -1,16 +1,24 @@
 from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager
+from datetime import timedelta
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from alembic.config import Config
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
+from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from alembic import command
+from app.api.dependencies import SESSION_COOKIE
 from app.core.config import Settings
 from app.core.database import create_engine
+from app.core.security import create_session_token
 from app.main import create_app
+from app.models import User
+from app.seed import seed_api_key, seed_rules
 from tests.databases import recreate_database
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -69,4 +77,42 @@ async def app(settings: Settings, migrated: None) -> AsyncIterator[FastAPI]:
 @pytest.fixture
 async def client(app: FastAPI) -> AsyncIterator[AsyncClient]:
     async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
+        yield client
+
+
+API_KEY = "test-api-key-test-api-key-test-api-key"
+
+
+@pytest.fixture(scope="session")
+async def seeded(engine: AsyncEngine) -> None:
+    """The starter rules, and an API key."""
+    async with AsyncSession(engine) as session, session.begin():
+        assert await seed_api_key(session, SecretStr(API_KEY))
+        assert await seed_rules(session)
+
+
+@pytest.fixture
+async def admin(app: FastAPI) -> AsyncIterator[AsyncClient]:
+    async with signed_in(app, "admin") as client:
+        yield client
+
+
+@pytest.fixture
+async def analyst(app: FastAPI) -> AsyncIterator[AsyncClient]:
+    async with signed_in(app, "analyst") as client:
+        yield client
+
+
+@asynccontextmanager
+async def signed_in(app: FastAPI, role: str) -> AsyncIterator[AsyncClient]:
+    async with AsyncSession(app.state.engine) as session, session.begin():
+        user = User(email=f"{uuid4()}@example.com", password_hash="unused", role=role)  # noqa: S106
+        session.add(user)
+        await session.flush()
+        user_id = user.id
+    secret = app.state.settings.jwt_secret.get_secret_value()
+    token = create_session_token(user_id, secret, timedelta(minutes=5))
+    async with AsyncClient(
+        transport=ASGITransport(app), base_url="http://test", cookies={SESSION_COOKIE: token}
+    ) as client:
         yield client

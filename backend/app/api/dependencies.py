@@ -7,6 +7,7 @@ from app.core.config import Settings
 from app.core.database import get_session
 from app.core.security import read_session_token
 from app.models import User
+from app.models.enums import Role
 
 SESSION_COOKIE = "riskshield_session"
 
@@ -31,6 +32,15 @@ async def get_current_user(request: Request, session: SessionDep, settings: Sett
 
 
 CurrentUser = Annotated[User, Depends(get_current_user)]
+
+
+def require_admin(user: CurrentUser) -> User:
+    if user.role != Role.ADMIN:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only an admin can do this.")
+    return user
+
+
+CurrentAdmin = Annotated[User, Depends(require_admin)]
 
 
 def check_origin(request: Request, settings: SettingsDep) -> None:

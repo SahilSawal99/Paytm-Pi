@@ -41,7 +41,7 @@ class Settings(BaseSettings):
 
 
 class SeedSettings(BaseSettings):
-    """Accounts created by `python -m app.seed`. The API itself never reads these."""
+    """Accounts and API key created by `python -m app.seed`. The API itself never reads these."""
 
     model_config = ENV_FILE
 
@@ -49,6 +49,8 @@ class SeedSettings(BaseSettings):
     seed_admin_password: SecretStr = Field(min_length=12)
     seed_analyst_email: str
     seed_analyst_password: SecretStr = Field(min_length=12)
+    # Used by the simulator and for trying the decision API by hand.
+    seed_api_key: SecretStr = Field(min_length=32)
 
 
 @lru_cache

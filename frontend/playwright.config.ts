@@ -26,6 +26,7 @@ export default defineConfig({
         SEED_ADMIN_PASSWORD: E2E_USERS.admin.password,
         SEED_ANALYST_EMAIL: E2E_USERS.analyst.email,
         SEED_ANALYST_PASSWORD: E2E_USERS.analyst.password,
+        SEED_API_KEY: "e2e-api-key-used-only-by-browser-tests",
       },
     },
     {
