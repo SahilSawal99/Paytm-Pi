@@ -156,3 +156,28 @@ test("an analyst can read rules but not change them", async ({ page }) => {
     await expect(page.getByText("Admins only")).toBeVisible();
   }
 });
+
+test("the rule for unusual amounts is explained, and can be edited", async ({
+  page,
+}) => {
+  await signInAs(page, "admin");
+  await page.goto("/rules");
+  const rule = page.getByRole("row", { name: /Unusual amount to a new payee/ });
+  await expect(rule).toContainText("Payee is new to this customer: Yes");
+  await expect(rule).toContainText("at least ₹10,000");
+  await expect(rule).toContainText("in 90 days: at least 2 times");
+
+  await rule.getByRole("link").click();
+  const third = page.getByRole("group", { name: "Condition 3" });
+  await expect(third.getByLabel("Value")).toHaveValue("2");
+  await third.getByLabel("Value").fill("two");
+  await page.getByRole("button", { name: "Save rule" }).click();
+  await expect(
+    page.getByText("Enter a number, such as 2 or 2.5."),
+  ).toBeVisible();
+  // Not saved, because other tests use this rule.
+  await third.getByLabel("Value").fill("2.5");
+  await expect(
+    page.getByText("Enter a number, such as 2 or 2.5."),
+  ).toBeHidden();
+});

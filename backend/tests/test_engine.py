@@ -105,6 +105,8 @@ def test_reason_describes_only_what_matched() -> None:
         {"all": [condition("confirmed_mule", "gte", 1)]},
         {"all": [condition("confirmed_mule", "eq", 2)]},
         {"all": [condition("confirmed_mule", "eq", 0.5)]},
+        {"all": [condition("new_payee", "gte", 1)]},
+        {"all": [condition("earlier_payments_90d", "gte", 5.5)]},
         {"all": [{"all": [condition()]}]},
     ],
 )

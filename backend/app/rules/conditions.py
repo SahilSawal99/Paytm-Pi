@@ -44,7 +44,7 @@ class Condition(BaseModel):
     @model_validator(mode="after")
     def value_suits_the_field(self) -> Self:
         unit = RULE_FIELDS[self.field].unit
-        if unit not in ("hours", "percent") and not isinstance(self.value, int):
+        if unit not in ("hours", "percent", "times") and not isinstance(self.value, int):
             raise ValueError(f"{self.field} must be compared with a whole number")
         if unit == "yes_no" and (self.op != Operator.EQ or self.value not in (0, 1)):
             raise ValueError(f"{self.field} can only be equal to 1 (yes) or 0 (no)")

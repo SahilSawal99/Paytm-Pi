@@ -31,7 +31,7 @@ cd ../frontend
 npm ci
 ```
 
-The seed step adds one admin, one analyst, an API key, seven rules and 200 made-up customers.
+The seed step adds one admin, one analyst, an API key, eight rules and 200 made-up customers.
 It is safe to run again. After getting a newer version of the code, run it again to update
 the packages and the database, and to add any new starter rules.
 
@@ -206,10 +206,31 @@ don't close a case, mark an account or change a decision.
 | High amount | ₹50,000 or more | Challenge |
 | Too many payments | More than 10 in 10 minutes | Block |
 | Money passed on quickly | Paid by 5 or more people and ₹25,000 or more in 24 hours, 80% or more passed on, not cleared by staff | Hold |
+| Unusual amount to a new payee | ₹10,000 or more to new payees in 24 hours, at least 2 times the customer's largest payment in 90 days, with 5 or more earlier payments | Hold |
 | Confirmed mule | Staff marked the payer or the payee as a mule | Block |
 
 If several rules match, the strongest wins: block, hold, challenge, allow. Held and
 blocked payments open a case, except those blocked by the customer's own stop.
+
+## Unusual payments
+
+For each payment, rules can check whether the payee is new to the customer, how much the customer
+sent to new payees in 24 hours, including this payment, and how that compares with their largest
+payment in the past 90 days.
+
+- A payee is new until 24 hours after the first payment to them, or until staff approve a payment
+  to them. Payments from the last 24 hours aren't used for comparing either. So a thief can't make
+  a large payment look usual by sending small ones first.
+- The amounts sent to all new payees are added up, so splitting the money doesn't help.
+- Held and blocked payments don't count, unless staff approve them.
+- Customers with fewer than 5 earlier payments have nothing to compare with, so only the other
+  rules protect them.
+- A thief can still send new payees almost ₹10,000 a day, or almost twice the customer's largest
+  payment if that is more. A thief who waits 24 hours after a first small payment isn't noticed.
+- Honest customers make large first payments too, such as a rent deposit. Those are held until
+  staff approve them.
+- Marking a payment as fraud doesn't change what counts as usual.
+- Only the latest 1,000 payments are compared, to keep decisions fast for businesses.
 
 ## Money through an account
 
@@ -330,10 +351,10 @@ Results on a laptop with other apps open. The target is 99% of decisions in unde
 
 | Payments | Half took under | 99% took under |
 | --- | --- | --- |
-| Ordinary, one at a time | 5.3 ms | 9.2 ms |
-| Ordinary, 10 at once | 19.5 ms | 30.8 ms |
-| Customers paying the busy shop | 5.4 ms | 7.9 ms |
-| The busy shop paying a supplier | 16.9 ms | 23.5 ms |
+| Ordinary, one at a time | 5.0 ms | 8.4 ms |
+| Ordinary, 10 at once | 17.7 ms | 41.2 ms |
+| Customers paying the busy shop | 4.9 ms | 7.3 ms |
+| The busy shop paying a supplier | 19.0 ms | 25.3 ms |
 
 These are the middle of three runs. The 99% figures depend on what else the computer is doing:
 10 at once was usually between 27 and 45 ms, but reached 76 ms while a browser was busy.

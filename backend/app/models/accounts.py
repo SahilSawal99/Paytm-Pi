@@ -22,6 +22,8 @@ class Transfer(Base):
         # Each includes what the 24-hour totals need, so they read the index alone.
         Index(None, "payee_ref", "moved_at", postgresql_include=["payer_ref", "amount_paise"]),
         Index(None, "payer_ref", "moved_at", postgresql_include=["payee_ref", "amount_paise"]),
+        # Whether a customer has paid someone before.
+        Index(None, "payer_ref", "payee_ref", "moved_at"),
     )
 
     decision_id: Mapped[UUID] = mapped_column(ForeignKey("decisions.id"), primary_key=True)

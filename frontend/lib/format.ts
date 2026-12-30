@@ -43,6 +43,7 @@ export function formatValue(value: number, unit: Unit): string {
   if (unit === "hours")
     return `${formatNumber(value)} ${value === 1 ? "hour" : "hours"}`;
   if (unit === "percent") return `${formatNumber(value)}%`;
+  if (unit === "times") return `${formatNumber(value)} times`;
   if (unit === "yes_no") return value ? "Yes" : "No";
   return formatNumber(value);
 }

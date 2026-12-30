@@ -54,13 +54,14 @@ const UNIT_HELP: Record<Unit, { suffix: string; error: string }> = {
   hours: { suffix: "hours", error: "Enter a number of hours, such as 24." },
   count: { suffix: "", error: "Enter a whole number, such as 5." },
   percent: { suffix: "%", error: "Enter a percentage, such as 80." },
+  times: { suffix: "times", error: "Enter a number, such as 2 or 2.5." },
   yes_no: { suffix: "", error: "Choose yes or no." },
 };
 
 function parseValue(text: string, unit: Unit): number | null {
   if (unit === "paise") return parseRupees(text);
   const pattern =
-    unit === "hours" || unit === "percent"
+    unit === "hours" || unit === "percent" || unit === "times"
       ? /^\d{1,9}(\.\d{1,4})?$/
       : /^\d{1,9}$/;
   return pattern.test(text.trim()) ? Number(text) : null;

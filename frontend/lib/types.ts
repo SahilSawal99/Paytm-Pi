@@ -9,7 +9,7 @@ export type RuleCategory =
 export type AccountVerdict = "mule" | "cleared";
 export type PaymentVerdict = "fraud" | "genuine";
 export type Operator = "lt" | "lte" | "gt" | "gte" | "eq" | "ne";
-export type Unit = "paise" | "hours" | "count" | "percent" | "yes_no";
+export type Unit = "paise" | "hours" | "count" | "percent" | "times" | "yes_no";
 
 export type CurrentUser = { id: string; email: string; role: Role };
 

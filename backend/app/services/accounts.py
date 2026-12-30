@@ -11,6 +11,12 @@ from app.models.enums import AccountVerdict, Outcome
 from app.rules.fields import Facts, FieldName
 from app.schemas.accounts import AccountReviewResponse
 from app.services import audit
+from app.services.usual_payments import (
+    HISTORY,
+    is_known_payee,
+    sent_to_new_payees,
+    usual_payments,
+)
 
 WINDOW = timedelta(hours=24)
 CLEARED_FOR = timedelta(days=30)
@@ -109,7 +115,9 @@ def payments_stopped(customer_id: Any) -> Select[bool]:
     )
 
 
-def _about_accounts(customer_id: Any, payer: Any, payee: Any, since: Any) -> Select[Any]:
+def _about_accounts(
+    customer_id: Any, payer: Any, payee: Any, since: Any, history_start: Any
+) -> Select[*tuple[Any, ...]]:
     # Counting 64-bit hashes takes half as long as counting the IDs themselves, which matters for
     # a busy shop. The chance that two of 50,000 IDs share a hash is about 1 in 10 billion.
     sender = func.hashtextextended(Transfer.payer_ref, 0)
@@ -126,6 +134,7 @@ def _about_accounts(customer_id: Any, payer: Any, payee: Any, since: Any) -> Sel
         .where(Transfer.payer_ref == payer, Transfer.moved_at > since)
         .subquery()
     )
+    usual = usual_payments(payer, history_start, since)
     return select(
         received.c.senders,
         received.c.amount.label("received"),
@@ -133,7 +142,11 @@ def _about_accounts(customer_id: Any, payer: Any, payee: Any, since: Any) -> Sel
         current_verdict(payer).scalar_subquery().label("payer"),
         current_verdict(payee).scalar_subquery().label("payee"),
         payments_stopped(customer_id).scalar_subquery().label("stopped"),
-    ).select_from(received.join(sent, true()))
+        is_known_payee(payer, payee, since).label("known_payee"),
+        sent_to_new_payees(payer, since).label("sent_to_new_payees"),
+        usual.c.payments.label("earlier_payments"),
+        usual.c.largest.label("largest_payment"),
+    ).select_from(received.join(sent, true()).join(usual, true()))
 
 
 # Built once, because building it again for every payment takes noticeable time.
@@ -142,6 +155,7 @@ ABOUT_ACCOUNTS = _about_accounts(
     bindparam("payer", type_=String),
     bindparam("payee", type_=String),
     bindparam("since", type_=DateTime(timezone=True)),
+    bindparam("history_start", type_=DateTime(timezone=True)),
 )
 
 
@@ -150,7 +164,8 @@ async def look_up_accounts(
 ) -> tuple[Facts, bool]:
     """How money has flowed through the payer's account, and what staff decided about it.
 
-    Also whether the payer's payments are stopped, which isn't a fact for rules.
+    Also how this payment compares with what is usual for the payer. And whether the payer's
+    payments are stopped, which isn't a fact for rules.
     """
     row = (
         await session.execute(
@@ -160,20 +175,31 @@ async def look_up_accounts(
                 "payer": payer_ref,
                 "payee": event.payee_ref,
                 "since": event.received_at - WINDOW,
+                "history_start": event.received_at - HISTORY,
             },
         )
     ).one()
 
     received_paise = int(row.received)
     sent_paise = int(row.sent)
+    to_new_payees_paise = int(row.sent_to_new_payees)
+    new_payee = False
     if event.payee_ref != payer_ref:
-        sent_paise += event.amount_paise or 0
+        amount_paise = event.amount_paise or 0
+        sent_paise += amount_paise
+        new_payee = not row.known_payee
+        if new_payee:
+            to_new_payees_paise += amount_paise
     facts: Facts = {
         FieldName.SENDERS_24H: row.senders,
         FieldName.RECEIVED_24H_PAISE: received_paise,
         FieldName.PASSED_ON_PERCENT_24H: percent(sent_paise, received_paise),
         FieldName.PAYER_CLEARED: int(row.payer == AccountVerdict.CLEARED),
         FieldName.CONFIRMED_MULE: int(AccountVerdict.MULE in (row.payer, row.payee)),
+        FieldName.NEW_PAYEE: int(new_payee),
+        FieldName.SENT_TO_NEW_PAYEES_24H_PAISE: to_new_payees_paise,
+        FieldName.TIMES_LARGEST_PAYMENT_90D: times(to_new_payees_paise, row.largest_payment or 0),
+        FieldName.EARLIER_PAYMENTS_90D: row.earlier_payments,
     }
     return facts, bool(row.stopped)
 
@@ -181,6 +207,11 @@ async def look_up_accounts(
 def percent(part: int, whole: int) -> float:
     """To one decimal, rounded down so 79.99% never reaches an 80% limit. 0 of nothing is 0."""
     return part * 1000 // whole / 10 if whole else 0
+
+
+def times(part: int, whole: int) -> float:
+    """To one decimal, rounded down like a percentage. 0 if there is nothing to compare with."""
+    return part * 10 // whole / 10 if whole else 0
 
 
 def record_transfer(

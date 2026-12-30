@@ -93,6 +93,24 @@ SEED_RULES = [
         outcome=Outcome.HOLD,
     ),
     RuleCreate(
+        name="Unusual amount to a new payee",
+        category=RuleCategory.TRANSACTION_FRAUD,
+        event_type=EventType.PAYMENT,
+        condition=ConditionGroup(
+            all=[
+                Condition(field=FieldName.NEW_PAYEE, op=Operator.EQ, value=1),
+                Condition(
+                    field=FieldName.SENT_TO_NEW_PAYEES_24H_PAISE,
+                    op=Operator.GTE,
+                    value=10_000 * RUPEE,
+                ),
+                Condition(field=FieldName.TIMES_LARGEST_PAYMENT_90D, op=Operator.GTE, value=2),
+                Condition(field=FieldName.EARLIER_PAYMENTS_90D, op=Operator.GTE, value=5),
+            ]
+        ),
+        outcome=Outcome.HOLD,
+    ),
+    RuleCreate(
         name="Confirmed mule",
         category=RuleCategory.MULE_ACCOUNT,
         event_type=EventType.PAYMENT,

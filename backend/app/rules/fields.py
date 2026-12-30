@@ -20,10 +20,14 @@ class FieldName(StrEnum):
     PASSED_ON_PERCENT_24H = "passed_on_percent_24h"
     PAYER_CLEARED = "payer_cleared"
     CONFIRMED_MULE = "confirmed_mule"
+    NEW_PAYEE = "new_payee"
+    SENT_TO_NEW_PAYEES_24H_PAISE = "sent_to_new_payees_24h_paise"
+    TIMES_LARGEST_PAYMENT_90D = "times_largest_payment_90d"
+    EARLIER_PAYMENTS_90D = "earlier_payments_90d"
 
 
 # Yes or no facts are 1 or 0.
-Unit = Literal["paise", "hours", "count", "percent", "yes_no"]
+Unit = Literal["paise", "hours", "count", "percent", "times", "yes_no"]
 Number = int | float
 # Holds every fact available for the event's type, and no others.
 Facts = dict[FieldName, Number]
@@ -111,6 +115,32 @@ RULE_FIELDS: dict[FieldName, RuleField] = {
         describe=lambda value: (
             "payer or payee is a confirmed mule" if value else "no confirmed mule involved"
         ),
+        event_types=PAYMENTS_ONLY,
+    ),
+    FieldName.NEW_PAYEE: RuleField(
+        label="Payee is new to this customer",
+        unit="yes_no",
+        describe=lambda value: "new payee" if value else "payee the customer has paid before",
+        event_types=PAYMENTS_ONLY,
+    ),
+    FieldName.SENT_TO_NEW_PAYEES_24H_PAISE: RuleField(
+        label="Money this customer sent to new payees in the last 24 hours",
+        unit="paise",
+        describe=lambda value: f"{format_rupees(int(value))} sent to new payees in 24 hours",
+        event_types=PAYMENTS_ONLY,
+    ),
+    FieldName.TIMES_LARGEST_PAYMENT_90D: RuleField(
+        label="Money sent to new payees, compared with the customer's largest payment in 90 days",
+        unit="times",
+        describe=lambda value: (
+            f"{f'{value:,.1f}'.removesuffix('.0')} times the customer's largest payment in 90 days"
+        ),
+        event_types=PAYMENTS_ONLY,
+    ),
+    FieldName.EARLIER_PAYMENTS_90D: RuleField(
+        label="Customer's payments in 90 days, before the last 24 hours",
+        unit="count",
+        describe=lambda value: f"{_plural(value, 'earlier payment')} in 90 days",
         event_types=PAYMENTS_ONLY,
     ),
 }
