@@ -70,14 +70,17 @@ Now open <http://localhost:3000>. After a restart of your computer, run
    many attacks were caught and how much ordinary activity was stopped by mistake. The
    attacks include mule rings and emptied accounts. The ordinary activity includes busy shops and
    shared dinner bills, which look a little like mules and should not be stopped. It also includes
-   rent deposits, which look just like an emptied account, so they are held by mistake. There is
-   also a thief with a new customer's stolen phone, whose payments no rule notices, until the
-   customer stops them all.
+   rent deposits, which look just like an emptied account, so they are held by mistake.
+
+   Some large payments get an extra check: two thefts and an honest customer's large purchase. One
+   thief fails it, and the other passes, so that money goes. There is also a thief with a new
+   customer's stolen phone, whose payments no rule notices, until the customer stops them all.
 3. Open **Results** and choose **Last 24 hours**. At the end of its run, the simulator reports which
    payments were fraud, as victims do in real life, and prints what that adds to this page. If you
    sent nothing else that day, the figures are the same. Longer periods include the made-up past
    payments, all of them genuine.
-4. Choose **Allowed** under "What happened to fraud" to see the fraud that got through.
+4. Under "What happened to fraud", choose **Allowed** or **Passed the extra check** to see fraud
+   that got through.
 5. Open **Cases**, choose a held payment, compare it with what is usual for the customer, add a
    note, then approve or reject it.
 6. Open **Accounts** and choose "Payments stopped" to find the customer with the stolen phone.
@@ -86,6 +89,10 @@ Now open <http://localhost:3000>. After a restart of your computer, run
 
 To judge the payments yourself, add `--no-reports`. Results then counts fraud that got through as
 genuine until you mark it.
+
+In the simulator, every second thief passes the extra check, and one in four large purchases is
+stopped because the customer doesn't answer. Those shares are made up, so they can't tell you how
+well extra checks work.
 
 For more traffic: `uv run simulator/run.py --normal 1000 --attacks 21 --rate 25`. If you run
 it again within half an hour, some ordinary customers may be stopped, because they were

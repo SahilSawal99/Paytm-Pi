@@ -246,10 +246,12 @@ async def check_decisions(client: httpx.AsyncClient, server: Server, report: Rep
     seconds = time.monotonic() - started
     attacks = [story for story in stories if story.attack]
     ordinary = [story for story in stories if not story.attack]
-    caught = sum(story.caught for story in attacks)
+    missed = [story.attack for story in attacks if not story.caught]
+    passed = [story.attack for story in attacks if any(story.checks)]
     stopped = [story.lookalike for story in ordinary if story.disturbed]
     deposits = [story.lookalike for story in ordinary if story.lookalike == "Rent deposit"]
-    report("the simulator's attacks are all caught", caught == len(attacks), caught)
+    works = len(passed) == 1 and missed == passed
+    report("only the thief who passes the extra check gets through", works, (missed, passed))
     report("no ordinary activity is stopped except rent deposits", stopped == deposits, stopped)
 
     await simulator.report(client, key, stories)
@@ -257,8 +259,10 @@ async def check_decisions(client: httpx.AsyncClient, server: Server, report: Rep
     # Longer ago there are the made-up customers' past payments.
     results = (await client.get("/api/results?range=24h")).json()
     right = {
-        "fraud_stopped": "Stopped",
+        "fraud_stopped": "Held or blocked",
+        "fraud_stopped_by_check": simulator.FAILED_CHECK,
         "fraud_allowed": "Allowed",
+        "fraud_passed_check": "Passed the extra check",
         "genuine": "Genuine payments",
         "stopped_by_customer": "Stopped by the customer",
     }
@@ -349,7 +353,7 @@ def check_backups(server: Server, report: Report) -> None:
     here, there = server.folder / "backups", server.folder / "storage" / "riskshield"
     contents = (
         "SELECT count(*), max(received_at), (SELECT count(*) FROM payment_reviews),"
-        " (SELECT count(*) FROM payment_stops) FROM events"
+        " (SELECT count(*) FROM payment_stops), (SELECT count(*) FROM extra_checks) FROM events"
     )
     before = server.sql(contents)
     server.compose("exec", "-T", "backup", "python", "-m", "app.backup")
@@ -372,7 +376,7 @@ def check_backups(server: Server, report: Report) -> None:
     report("the backup job says it is healthy", health["backup"] == "healthy", health)
 
     server.sql("DELETE FROM transfers; DELETE FROM case_notes; DELETE FROM cases")
-    server.sql("DELETE FROM payment_reviews; DELETE FROM payment_stops")
+    server.sql("DELETE FROM payment_reviews; DELETE FROM payment_stops; DELETE FROM extra_checks")
     server.sql("DELETE FROM decisions; DELETE FROM events")
     restore = ["run", "--rm", "-T", "backup", "python", "-m", "app.restore"]
     refused = server.compose(*restore, "--yes", f"/app/backups/{newest.name}", check=False)
@@ -386,9 +390,8 @@ def check_backups(server: Server, report: Report) -> None:
     )
     server.compose(*restore, "--yes", f"/app/backups/{newest.name}")
     after = server.sql(contents)
-    report(
-        "lost events, verdicts and stops are back after a restore", before == after, (before, after)
-    )
+    works = before == after
+    report("lost events, verdicts, stops and check results are back", works, (before, after))
     server.compose("up", "--detach", "--wait", "--no-build")
 
 

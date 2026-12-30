@@ -8,9 +8,10 @@
     uv run simulator/run.py --normal 1000 --attacks 21 --rate 25
     uv run simulator/run.py --no-reports      leave it to you to say what was fraud
 
-Everything goes through the real POST /v1/decisions, so what you see is what the rules do. A
-customer whose phone was stolen also stops their payments, with POST /v1/payment-stops. At the end
-it says which payments were fraud with POST /v1/reports, as victims do in real life.
+Everything goes through the real POST /v1/decisions, so what you see is what the rules do. If the
+answer is an extra check, POST /v1/check-results says how it ended. A customer whose phone was
+stolen also stops their payments, with POST /v1/payment-stops. At the end it says which payments
+were fraud with POST /v1/reports, as victims do in real life.
 """
 
 import argparse
@@ -31,6 +32,9 @@ import httpx
 # Customers that `python -m app.seed` creates, each with a device they have used for weeks, and
 # past payments to their grocer, a friend and their landlord.
 KNOWN_CUSTOMERS = 200
+# The last ones make large purchases and nothing else. After such a purchase, a large payment is no
+# longer unusual for them, so if anyone could make one, each run would hide more emptied accounts.
+BUYERS = 10
 
 ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
 
@@ -51,19 +55,29 @@ class Story:
     attack: str | None = None
     # Ordinary activity that looks a little like an attack.
     lookalike: str | None = None
+    # How it ends if RiskShield asks for an extra check: "passed", "failed" or "no_answer".
+    check: str = "passed"
     # One for each event that was sent. A stop gets "stop" and no ID, because it isn't decided on.
     outcomes: list[str] = field(default_factory=list)
     decision_ids: list[str] = field(default_factory=list)
+    # Not if it was held or blocked, or if the extra check wasn't passed.
+    went_ahead: list[bool] = field(default_factory=list)
 
     @property
     def caught(self) -> bool:
-        """An attack is caught if its last event, the one that does the damage, isn't allowed."""
-        return self.outcomes[-1] != "allow"
+        """An attack is caught if its last event, the one that does the damage, doesn't go ahead."""
+        return not self.went_ahead[-1]
 
     @property
     def disturbed(self) -> bool:
         """For ordinary activity, stopping any event is a mistake."""
-        return any(outcome != "allow" for outcome in self.outcomes)
+        return not all(self.went_ahead)
+
+    @property
+    def checks(self) -> list[bool]:
+        """For each extra check, whether the event went ahead after it."""
+        sent = zip(self.outcomes, self.went_ahead, strict=True)
+        return [went_ahead for outcome, went_ahead in sent if outcome == "challenge"]
 
 
 def payment(customer: str, device: str, rupees: float, payee: str = "") -> Event:
@@ -89,6 +103,10 @@ def known(number: int) -> tuple[str, str]:
 
 def number_of(customer: str) -> int:
     return int(customer.removeprefix("cust_"))
+
+
+def friend_of(customer: str) -> str:
+    return f"friend_{number_of(customer):04}"
 
 
 def rent(customer: str) -> int:
@@ -162,20 +180,29 @@ def rent_deposit(rng: random.Random, customer: str, device: str) -> list[Event]:
     return [payment(customer, device, rent(customer) * rng.randint(2, 3), landlord)]
 
 
+def large_purchase(rng: random.Random, customer: str, device: str) -> list[Event]:
+    """They buy a friend's car, say. No rule can tell it from a theft, but an extra check might."""
+    return [payment(customer, device, rng.randint(50_000, 150_000), friend_of(customer))]
+
+
 Behaviour = Callable[[random.Random, str, str], list[Event]]
 
 LOOKALIKES: dict[str, Behaviour] = {
     "Busy shop": busy_shop,
     "Shared bill": shared_bill,
     "Rent deposit": rent_deposit,
+    "Large purchase": large_purchase,
 }
 LOOKS_LIKE = {
     "Busy shop": "a mule",
     "Shared bill": "a mule",
     "Rent deposit": "an emptied account",
+    "Large purchase": "a large theft",
 }
 # One of these for every 50 ordinary activities.
 LOOKALIKE_EVERY = 50
+# How the extra checks of large purchases end, in turn. Honest customers sometimes give up.
+BUYERS_CHECKS = ("passed", "passed", "passed", "no_answer")
 
 
 # --- Attacks, one for each kind of fraud the starter rules look for ---
@@ -210,8 +237,7 @@ def rapid_payments(rng: random.Random, customer: str, device: str) -> list[Event
 
 def unusually_large(rng: random.Random, customer: str, device: str) -> list[Event]:
     """To somebody they have paid before, so it isn't held but only given an extra check."""
-    friend = f"friend_{number_of(customer):04}"
-    return [payment(customer, device, rng.randint(50_000, 150_000), friend)]
+    return [payment(customer, device, rng.randint(50_000, 150_000), friend_of(customer))]
 
 
 def mule_ring(rng: random.Random, customer: str, device: str) -> list[Event]:
@@ -244,6 +270,9 @@ ATTACKS: dict[str, Behaviour] = {
     "Mule ring": mule_ring,
     "Emptied account": emptied_account,
 }
+# How a thief's extra check ends, in turn for each kind. Some have the customer's phone, or trick
+# them into giving away the code.
+THIEVES_CHECKS = ("failed", "passed")
 
 
 # Not one of the attacks above, because no rule notices it. Only the customer can. That's because
@@ -274,14 +303,17 @@ def stolen_phone(rng: random.Random) -> list[Event]:
 
 def plan(rng: random.Random, normal: int, attacks: int) -> list[Story]:
     """Attack each kind in turn, on customers who take no part in the ordinary traffic."""
-    numbers = rng.sample(range(1, KNOWN_CUSTOMERS + 1), KNOWN_CUSTOMERS)
+    first_buyer = KNOWN_CUSTOMERS - BUYERS + 1
+    numbers = rng.sample(range(1, first_buyer), first_buyer - 1)
+    buyers = rng.sample(range(first_buyer, KNOWN_CUSTOMERS + 1), BUYERS)
     victims, others = numbers[:attacks], numbers[attacks:]
     kinds = list(ATTACKS)
-    stories = [
-        Story(ATTACKS[kind](rng, *known(victim)), attack=kind)
-        for index, victim in enumerate(victims)
-        for kind in [kinds[index % len(kinds)]]
-    ]
+    stories = []
+    for index, victim in enumerate(victims):
+        turn, which = divmod(index, len(kinds))
+        events = ATTACKS[kinds[which]](rng, *known(victim))
+        check = THIEVES_CHECKS[turn % len(THIEVES_CHECKS)]
+        stories.append(Story(events, attack=kinds[which], check=check))
     for _ in range(0, attacks, STOLEN_PHONE_EVERY):
         stories.append(Story(stolen_phone(rng), attack=STOLEN_PHONE))
     lookalikes = list(LOOKALIKES)
@@ -289,8 +321,13 @@ def plan(rng: random.Random, normal: int, attacks: int) -> list[Story]:
         # Take turns, so nobody makes many payments in a few minutes by chance.
         customer = known(others[index % len(others)])
         if index % LOOKALIKE_EVERY == 0:
-            name = lookalikes[index // LOOKALIKE_EVERY % len(lookalikes)]
-            stories.append(Story(LOOKALIKES[name](rng, *customer), lookalike=name))
+            turn, which = divmod(index // LOOKALIKE_EVERY, len(lookalikes))
+            name, check = lookalikes[which], "passed"
+            if name == "Large purchase":
+                customer = known(buyers[turn % BUYERS])
+                check = BUYERS_CHECKS[turn % len(BUYERS_CHECKS)]
+            events = LOOKALIKES[name](rng, *customer)
+            stories.append(Story(events, lookalike=name, check=check))
             continue
         is_new = rng.random() < 0.03
         stories.append(new_customer(rng) if is_new else ordinary_event(rng, *customer))
@@ -332,6 +369,18 @@ async def send(client: httpx.AsyncClient, api_key: str, event: Event) -> dict[st
     )
 
 
+async def end_check(
+    client: httpx.AsyncClient, api_key: str, event: Event, decision_id: str, result: str
+) -> bool:
+    """Do the extra check, as an app would, and return whether to go ahead."""
+    if event.type != "payment":  # RiskShield only wants to know about payments.
+        return result == "passed"
+    body = {"decision_id": decision_id, "result": result}
+    answer = await post(client, "/v1/check-results", {"X-API-Key": api_key}, body)
+    go_ahead: bool = answer["go_ahead"]
+    return go_ahead
+
+
 async def post(
     client: httpx.AsyncClient, path: str, headers: dict[str, str], body: dict[str, Any]
 ) -> dict[str, Any]:
@@ -363,19 +412,27 @@ async def simulate(
     """Send every event and note the outcomes in its story."""
     for story, event in shuffled(rng, stories):
         result = await send(client, api_key, event)
-        story.outcomes.append(result["outcome"])
-        story.decision_ids.append(result["decision_id"])
-        show(describe(event, result))
+        outcome, decision_id, check = result["outcome"], result["decision_id"], None
+        went_ahead = outcome not in STOPPED
+        if outcome == "challenge":
+            check = story.check
+            went_ahead = await end_check(client, api_key, event, decision_id, check)
+        story.outcomes.append(outcome)
+        story.decision_ids.append(decision_id)
+        story.went_ahead.append(went_ahead)
+        show(describe(event, result, check))
         if rate:
             await asyncio.sleep(1 / rate)
     return stories
 
 
-def describe(event: Event, result: dict[str, Any]) -> str:
+def describe(event: Event, result: dict[str, Any], check: str | None = None) -> str:
     if event.type == "stop":
         return f"{'':<19}{event.customer:<17}{'':>13}  The customer stops all their payments"
     amount = rupees(event.fields["amount_paise"]) if event.type == "payment" else ""
     reasons = ", ".join(reason["rule"] for reason in result["reasons"])
+    if check:
+        reasons += f". Extra check: {check.replace('_', ' ')}"
     line = f"{result['outcome']:<10}{event.type:<9}{event.customer:<17}{amount:>13}  {reasons}"
     return line.rstrip()
 
@@ -396,8 +453,8 @@ def summary(stories: list[Story]) -> str:
         caught = sum(story.caught for story in tried)
         lines.append(f"{kind:<26}{len(tried):>6}{caught:>8}")
     if thefts := payments([story for story in sent if story.attack == STOLEN_PHONE]):
-        blocked = [paid for paid in thefts if paid.outcome in STOPPED]
-        passed = [paid for paid in thefts if paid.outcome not in STOPPED]
+        blocked = [paid for paid in thefts if not paid.went_ahead]
+        passed = [paid for paid in thefts if paid.went_ahead]
         lines += [
             "",
             "Payments from a new customer's stolen phone, which no rule notices:",
@@ -415,6 +472,13 @@ def summary(stories: list[Story]) -> str:
             "Rent deposits are held until staff approve them. How many there are is made up, so",
             "this doesn't say how often it would happen to real customers.",
         ]
+    if any(story.checks for story in sent):
+        lines += ["", f"{'Extra checks':<26}{'Asked':>6}{'Passed':>8}"]
+        thieves = [story for story in sent if story.attack]
+        for who, theirs in (("Thieves", thieves), ("Honest customers", ordinary)):
+            checks = [passed for story in theirs for passed in story.checks]
+            lines.append(f"{who:<26}{len(checks):>6}{sum(checks):>8}")
+        lines.append("How many pass is made up, so this doesn't say how well extra checks work.")
     emptied = [story for story in sent if story.attack == "Emptied account"]
     if any(len(story.outcomes) == len(story.events) and not story.caught for story in emptied):
         lines += ["", NO_HISTORY]
@@ -438,6 +502,7 @@ class Payment:
     outcome: str
     # Known here because the simulator made it up. RiskShield has to be told.
     fraud: bool
+    went_ahead: bool
     # Sent after the customer had stopped their payments.
     after_stop: bool = False
 
@@ -448,13 +513,15 @@ def payments(stories: list[Story]) -> list[Payment]:
     for story in stories:
         fraud, after_stop = story.attack is not None, False
         # A run that was stopped early has more events than answers.
-        answers = zip(story.events, story.outcomes, story.decision_ids, strict=False)
-        for event, outcome, decision_id in answers:
+        answers = zip(
+            story.events, story.outcomes, story.decision_ids, story.went_ahead, strict=False
+        )
+        for event, outcome, decision_id, went_ahead in answers:
             if event.type == "stop":
                 after_stop = True
             elif event.type == "payment":
                 amount = event.fields["amount_paise"]
-                found.append(Payment(decision_id, amount, outcome, fraud, after_stop))
+                found.append(Payment(decision_id, amount, outcome, fraud, went_ahead, after_stop))
     return found
 
 
@@ -464,15 +531,18 @@ def total_text(paid: list[Payment]) -> str:
 
 
 async def report(client: httpx.AsyncClient, api_key: str, stories: list[Story]) -> None:
-    """Report fraud, and genuine payments that were stopped by mistake.
+    """Report fraud, and genuine payments that were stopped, by mistake or by their extra check.
 
     Nobody reports a genuine payment that went through, so neither does this.
     """
     for paid in payments(stories):
-        if paid.fraud or paid.outcome in STOPPED:
+        if paid.fraud or not paid.went_ahead:
             verdict = "fraud" if paid.fraud else "genuine"
             body = {"decision_id": paid.decision_id, "verdict": verdict}
             await post(client, "/v1/reports", {"X-API-Key": api_key}, body)
+
+
+FAILED_CHECK = "Failed or didn't answer the extra check"
 
 
 def expected(stories: list[Story]) -> dict[str, list[Payment]]:
@@ -482,13 +552,15 @@ def expected(stories: list[Story]) -> dict[str, list[Payment]]:
     judged = [paid for paid in sent if not paid.after_stop]
     fraud = [paid for paid in judged if paid.fraud]
     genuine = [paid for paid in judged if not paid.fraud]
+    checked = [paid for paid in fraud if paid.outcome == "challenge"]
     return {
-        "Stopped": [paid for paid in fraud if paid.outcome in STOPPED],
+        "Held or blocked": [paid for paid in fraud if paid.outcome in STOPPED],
+        FAILED_CHECK: [paid for paid in checked if not paid.went_ahead],
         "Allowed": [paid for paid in fraud if paid.outcome == "allow"],
-        "Given an extra check": [paid for paid in fraud if paid.outcome == "challenge"],
+        "Passed the extra check": [paid for paid in checked if paid.went_ahead],
         "All fraud": fraud,
         "Genuine payments": genuine,
-        "Genuine payments stopped": [paid for paid in genuine if paid.outcome in STOPPED],
+        "Genuine payments stopped": [paid for paid in genuine if not paid.went_ahead],
         "Stopped by the customer": [paid for paid in sent if paid.after_stop],
     }
 
@@ -496,22 +568,22 @@ def expected(stories: list[Story]) -> dict[str, list[Payment]]:
 def expected_text(stories: list[Story]) -> str:
     lines = expected(stories)
 
-    def amount(name: str) -> int:
-        return sum(paid.amount_paise for paid in lines[name])
+    def amount(paid: list[Payment]) -> int:
+        return sum(one.amount_paise for one in paid)
 
-    text = ["", f"{'This run adds to Results':<26}{'Payments':>10}{'Amount':>16}"]
-    text += [f"{name:<26}{len(lines[name]):>10}{rupees(amount(name)):>16}" for name in lines]
-    if not lines["All fraud"]:
+    text = ["", f"{'This run adds to Results':<40}{'Payments':>10}{'Amount':>16}"]
+    text += [f"{name:<40}{len(paid):>10}{rupees(amount(paid)):>16}" for name, paid in lines.items()]
+    fraud, stopped = lines["All fraud"], lines["Held or blocked"] + lines[FAILED_CHECK]
+    if not fraud:
         return "\n".join(text)
-    by_count = len(lines["Stopped"]) / len(lines["All fraud"])
-    by_amount = amount("Stopped") / amount("All fraud")
+    by_count, by_amount = len(stopped) / len(fraud), amount(stopped) / amount(fraud)
     text += [
         "",
         f"Fraud stopped in this run: {by_count:.1%} of payments, {by_amount:.1%} of the money.",
         "That's lower than the attacks caught above. Rapid payments and mule rings get several",
-        "payments through before a rule stops them, and an extra check doesn't count as stopped.",
-        "Promo farms make no payments, so they aren't in Results. No rule notices a new customer's",
-        "stolen phone, and what the customer stopped is kept apart, because no rule stopped it.",
+        "payments through before a rule stops them. Promo farms make no payments, so they aren't",
+        "in Results. No rule notices a new customer's stolen phone, and what the customer stopped",
+        "is kept apart, because no rule stopped it.",
     ]
     return "\n".join(text)
 
