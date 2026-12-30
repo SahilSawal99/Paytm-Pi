@@ -4,7 +4,7 @@
 # ///
 """Send made-up events to RiskShield: ordinary customers, with fraud attacks mixed in.
 
-    uv run simulator/run.py                   about 30 seconds of traffic
+    uv run simulator/run.py                   about 40 seconds of traffic
     uv run simulator/run.py --normal 1000 --attacks 20 --rate 25
 
 Everything goes through the real POST /v1/decisions, so what you see is what the rules do.
@@ -40,15 +40,27 @@ class Event:
 
 @dataclass
 class Story:
-    """Events that happen in order. An attack is caught if its last event isn't allowed."""
+    """Events that happen in order."""
 
     events: list[Event]
     attack: str | None = None
-    last_outcome: str = ""
+    # Ordinary activity that looks a little like an attack.
+    lookalike: str | None = None
+    outcomes: list[str] = field(default_factory=list)
+
+    @property
+    def caught(self) -> bool:
+        """An attack is caught if its last event, the one that does the damage, isn't allowed."""
+        return self.outcomes[-1] != "allow"
+
+    @property
+    def disturbed(self) -> bool:
+        """For ordinary activity, stopping any event is a mistake."""
+        return any(outcome != "allow" for outcome in self.outcomes)
 
 
-def payment(customer: str, device: str, rupees: float) -> Event:
-    fields = {"amount_paise": round(rupees * 100), "payee_id": f"payee_{random_id()}"}
+def payment(customer: str, device: str, rupees: float, payee: str = "") -> Event:
+    fields = {"amount_paise": round(rupees * 100), "payee_id": payee or f"payee_{random_id()}"}
     return Event("payment", customer, device, fields)
 
 
@@ -97,7 +109,41 @@ def new_customer(rng: random.Random) -> Story:
     )
 
 
-# --- Attacks, one for each starter rule ---
+def payments_in(rng: random.Random, payee: str, people: int, low: int, high: int) -> list[Event]:
+    """Each payment is from a different person, on a device of their own."""
+    return [
+        payment(f"payer_{random_id()}", f"dev_{random_id()}", rng.randint(low, high), payee)
+        for _ in range(people)
+    ]
+
+
+def rupees_in(events: list[Event]) -> float:
+    return sum(event.fields["amount_paise"] for event in events) / 100
+
+
+def busy_shop(rng: random.Random) -> list[Event]:
+    """Many people and plenty of money, like a mule, but a shop keeps most of what it takes."""
+    shop, device = f"shop_{random_id()}", f"dev_{random_id()}"
+    sales = payments_in(rng, shop, rng.randint(15, 20), 1_700, 2_500)
+    return [*sales, payment(shop, device, rupees_in(sales) * rng.uniform(0.2, 0.38))]
+
+
+def shared_bill(rng: random.Random) -> list[Event]:
+    """Friends pay one person, who passes all of it on, like a mule, but it isn't much money."""
+    friend, device = f"friend_{random_id()}", f"dev_{random_id()}"
+    shares = payments_in(rng, friend, rng.randint(5, 8), 500, 2_000)
+    return [*shares, payment(friend, device, rupees_in(shares))]
+
+
+LOOKALIKES: dict[str, Callable[[random.Random], list[Event]]] = {
+    "Busy shop": busy_shop,
+    "Shared bill": shared_bill,
+}
+# One of these for every 50 ordinary activities.
+LOOKALIKE_EVERY = 50
+
+
+# --- Attacks, one for each kind of fraud the starter rules look for ---
 
 
 def stolen_account(rng: random.Random, customer: str, device: str) -> list[Event]:
@@ -131,12 +177,24 @@ def unusually_large(rng: random.Random, customer: str, device: str) -> list[Even
     return [payment(customer, device, rng.randint(50_000, 150_000))]
 
 
+def mule_ring(rng: random.Random, customer: str, device: str) -> list[Event]:
+    """Tricked people pay the mule, who sends nearly all of it on in two parts."""
+    mule, phone = f"mule_{random_id()}", f"dev_{random_id()}"
+    stolen = payments_in(rng, mule, rng.randint(5, 8), 5_000, 5_400)
+    return [
+        *stolen,
+        # Each part is too small for the "New device, large amount" rule.
+        *(payment(mule, phone, rupees_in(stolen) * 0.45) for _ in range(2)),
+    ]
+
+
 ATTACKS: dict[str, Callable[[random.Random, str, str], list[Event]]] = {
     "Stolen account": stolen_account,
     "Password guessing": password_guessing,
     "Promo farm": promo_farm,
     "Rapid payments": rapid_payments,
     "Unusually large payment": unusually_large,
+    "Mule ring": mule_ring,
 }
 
 
@@ -150,7 +208,12 @@ def plan(rng: random.Random, normal: int, attacks: int) -> list[Story]:
         for index, victim in enumerate(victims)
         for kind in [kinds[index % len(kinds)]]
     ]
+    lookalikes = list(LOOKALIKES)
     for index in range(normal):
+        if index % LOOKALIKE_EVERY == 0:
+            name = lookalikes[index // LOOKALIKE_EVERY % len(lookalikes)]
+            stories.append(Story(LOOKALIKES[name](rng), lookalike=name))
+            continue
         # Take turns, so nobody makes many payments in a few minutes by chance.
         customer = known(others[index % len(others)])
         is_new = rng.random() < 0.03
@@ -206,10 +269,10 @@ async def simulate(
     rate: float | None = None,
     show: Callable[[str], None] = print,
 ) -> list[Story]:
-    """Send every event and note each story's final outcome."""
+    """Send every event and note the outcomes in its story."""
     for story, event in shuffled(rng, stories):
         result = await send(client, api_key, event)
-        story.last_outcome = result["outcome"]
+        story.outcomes.append(result["outcome"])
         show(describe(event, result))
         if rate:
             await asyncio.sleep(1 / rate)
@@ -224,15 +287,19 @@ def describe(event: Event, result: dict[str, Any]) -> str:
 
 
 def summary(stories: list[Story]) -> str:
-    sent = [story for story in stories if story.last_outcome]
+    sent = [story for story in stories if story.outcomes]
     ordinary = [story for story in sent if story.attack is None]
-    stopped = sum(story.last_outcome != "allow" for story in ordinary)
     lines = ["", f"{'Attack':<26}{'Tried':>6}{'Caught':>8}"]
     for kind in ATTACKS:
         tried = [story for story in sent if story.attack == kind]
-        caught = sum(story.last_outcome != "allow" for story in tried)
+        caught = sum(story.caught for story in tried)
         lines.append(f"{kind:<26}{len(tried):>6}{caught:>8}")
+    stopped = sum(story.disturbed for story in ordinary)
     lines += ["", f"Ordinary activity stopped by mistake: {stopped} of {len(ordinary)}"]
+    for name in LOOKALIKES:
+        alike = [story for story in ordinary if story.lookalike == name]
+        stopped = sum(story.disturbed for story in alike)
+        lines.append(f"  {name + ', looks like a mule':<36}{stopped} of {len(alike)}")
     return "\n".join(lines)
 
 
@@ -255,7 +322,7 @@ async def run(args: argparse.Namespace) -> None:
             await simulate(client, read_api_key(), stories, rng, rate=args.rate)
         finally:
             # Also after Ctrl+C, for the stories that got far enough.
-            if any(story.last_outcome for story in stories):
+            if any(story.outcomes for story in stories):
                 print(summary(stories))
 
 
@@ -275,7 +342,7 @@ def main() -> None:
         "--normal", type=whole_number(0, 100_000), default=200, help="ordinary activities"
     )
     parser.add_argument(
-        "--attacks", type=whole_number(0, KNOWN_CUSTOMERS // 2), default=10, help="fraud attacks"
+        "--attacks", type=whole_number(0, KNOWN_CUSTOMERS // 2), default=12, help="fraud attacks"
     )
     parser.add_argument(
         "--rate", type=whole_number(1, 1000), default=10, help="events per second, at most"

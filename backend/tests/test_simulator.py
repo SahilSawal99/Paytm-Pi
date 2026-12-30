@@ -2,6 +2,7 @@
 
 import importlib.util
 import random
+import re
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -42,16 +43,38 @@ async def test_attacks_are_caught_and_ordinary_activity_is_not(
 ) -> None:
     await app.state.redis.set(COUNTING_SINCE_KEY, 0)
     rng = random.Random(7)  # noqa: S311
-    stories = simulator.plan(rng, normal=150, attacks=15)
+    stories = simulator.plan(rng, normal=200, attacks=18)
     lines: list[str] = []
     await simulator.simulate(client, API_KEY, stories, rng, show=lines.append)
 
-    missed = [story.attack for story in stories if story.attack and story.last_outcome == "allow"]
-    stopped = [story for story in stories if not story.attack and story.last_outcome != "allow"]
+    missed = [story.attack for story in stories if story.attack and not story.caught]
+    stopped = [story for story in stories if not story.attack and story.disturbed]
     assert missed == []
     assert stopped == []
     assert len(lines) == sum(len(story.events) for story in stories)
-    assert "stopped by mistake: 0 of 150" in simulator.summary(stories)
+    summary = simulator.summary(stories)
+    assert "stopped by mistake: 0 of 200" in summary
+    assert re.search(r"Mule ring +3 +3\n", summary)
+    assert re.search(r"Busy shop, .* 0 of 2\n", summary)
+    assert re.search(r"Shared bill, .* 0 of 2$", summary)
+
+
+@pytest.mark.usefixtures("seeded")
+async def test_only_the_mule_rule_tells_a_ring_from_its_lookalikes(
+    simulator: ModuleType, app: FastAPI, client: AsyncClient
+) -> None:
+    """Many random examples of each, so a lucky mix can't hide a mistake."""
+    rng = random.Random(11)  # noqa: S311
+    for _ in range(25):
+        ring = [
+            await simulator.send(client, API_KEY, event)
+            for event in simulator.mule_ring(rng, "", "")
+        ]
+        assert [reason["rule"] for reason in ring[-1]["reasons"]] == ["Money passed on quickly"]
+        assert {result["outcome"] for result in ring[:-1]} == {"allow"}
+        for events in (simulator.busy_shop(rng), simulator.shared_bill(rng)):
+            for event in events:
+                assert (await simulator.send(client, API_KEY, event))["outcome"] == "allow"
 
 
 def test_simulator_and_seed_agree_on_the_customers(simulator: ModuleType) -> None:

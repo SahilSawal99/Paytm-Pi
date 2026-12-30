@@ -58,20 +58,22 @@ Now open <http://localhost:3000>. After a restart of your computer, run
 ## Try it
 
 1. Sign in as the analyst and open **Transactions**.
-2. In a third terminal, from the repository root, send about 30 seconds of traffic:
+2. In a third terminal, from the repository root, send about 40 seconds of traffic:
 
    ```bash
    uv run simulator/run.py
    ```
 
    Decisions appear on the page as they are made. At the end, the simulator reports how
-   many attacks were caught and how much ordinary activity was stopped by mistake.
+   many attacks were caught and how much ordinary activity was stopped by mistake. The
+   attacks include mule rings. The ordinary activity includes busy shops and shared dinner
+   bills, which look a little like mules and should not be stopped.
 3. Open **Cases**, choose a held payment, add a note, then approve or reject it.
 4. Sign in as the admin to edit **Rules** and read the **Audit log**.
 
 For more traffic: `uv run simulator/run.py --normal 1000 --attacks 20 --rate 25`. If you run
-it several times within half an hour, the odd ordinary customer may be stopped, because
-they were attacked in an earlier run.
+it again within half an hour, some ordinary customers may be stopped, because they were
+attacked in the earlier run or their payments from both runs add up to too many.
 
 | Page | What it's for |
 | --- | --- |
@@ -148,6 +150,8 @@ what share of it they have passed on, including this payment.
   lists the same ones. On a phone there is only the table.
 - The first part of the money gets through, because a hold starts only at 80%. A mule who waits
   longer than 24 hours isn't noticed.
+- An honest person who collects ₹25,000 or more from 5 or more people, for a group trip for
+  example, and passes on 80% of it is held too. Clearing the account prevents that for 30 days.
 - RiskShield sees only the payments sent to it, so cash and other banks are invisible.
 
 ## Good to know
@@ -188,6 +192,31 @@ npm run lint && npm run typecheck
 npx playwright install chromium   # first time only
 npm run test:e2e
 ```
+
+## Speed
+
+This measures how long a payment decision takes, in its own database with 250,000 made-up
+payments, 50,000 of them to one busy shop today:
+
+```bash
+cd backend
+uv run python -m tests.speed
+```
+
+Results on a laptop with other apps open, before and after mule detection was added. The
+target is 99% of decisions in under 50 ms.
+
+| Payments | Half took under, before → after | 99% took under, before → after |
+| --- | --- | --- |
+| Ordinary, one at a time | 5.3 → 6.1 ms | 9.8 → 12.7 ms |
+| Ordinary, 10 at once | 20.6 → 25.9 ms | 43.8 → 51.9 ms |
+| Customers paying the busy shop | 5.2 → 6.3 ms | 10.7 → 18.5 ms |
+| The busy shop paying a supplier | 5.8 → 28.4 ms | 12.6 → 55.5 ms |
+
+Two of the four now miss the target slightly. The 99% figures also vary a lot between runs:
+10 at once ranged from 43 to 114 ms before and from 46 to 99 ms after. A payment by an account
+takes longer the more payments that account received in the last 24 hours, because they are
+added up each time.
 
 ## Folders
 

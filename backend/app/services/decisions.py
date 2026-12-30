@@ -91,7 +91,7 @@ async def decide(
     if event.type == EventType.PAYMENT and outcome in NEEDS_REVIEW:
         session.add(Case(decision_id=decision.id))
     elif event.type == EventType.PAYMENT:
-        await record_transfer(session, decision, event)
+        record_transfer(session, decision, event, request.customer_id)
     await session.commit()
     return decision
 

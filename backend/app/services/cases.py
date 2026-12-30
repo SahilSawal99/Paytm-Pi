@@ -115,7 +115,7 @@ async def resolve_case(
         await _require_case(session, case_id)
         raise CaseAlreadyResolvedError
     if status == CaseStatus.APPROVED:
-        await record_approved_transfer(session, resolved)
+        await record_approved_transfer(session, resolved.decision_id)
 
     case = await get_case(session, case_id)
     audit.record(
