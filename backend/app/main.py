@@ -44,6 +44,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.rate_limiter = RateLimiter(settings.decisions_per_second)
     # Separate, so a large batch of reports can't get payments refused.
     app.state.report_limiter = RateLimiter(settings.decisions_per_second)
+    # And nothing else can get an emergency stop refused.
+    app.state.stop_limiter = RateLimiter(settings.decisions_per_second)
 
     # Everything the dashboard calls. It signs in with a cookie, so writes check the origin.
     dashboard = APIRouter(prefix="/api", dependencies=[Depends(check_origin)])

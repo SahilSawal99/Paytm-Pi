@@ -24,6 +24,24 @@ class AccountReviewResponse(BaseModel):
     expires_at: datetime | None
 
 
+class PaymentsAllow(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # How staff checked that it was really the customer who asked.
+    note: NoteText
+
+
+class PaymentStopResponse(BaseModel):
+    """The customer's payments were stopped, or allowed again."""
+
+    stopped: bool
+    # Only there when payments were allowed again.
+    note: str | None
+    # Empty when the client's app stopped them.
+    changed_by: str | None
+    created_at: datetime
+
+
 class AccountFilter(StrEnum):
     ACTIVE = "active"  # received money in the last 24 hours
     MULE = "mule"
@@ -44,6 +62,8 @@ class AccountSummary(BaseModel):
 class AccountDetail(AccountSummary):
     # Newest first.
     reviews: list[AccountReviewResponse]
+    # Newest first, so the first one says whether payments are stopped now.
+    payment_stops: list[PaymentStopResponse]
 
 
 class AccountLink(BaseModel):

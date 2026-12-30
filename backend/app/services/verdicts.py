@@ -11,6 +11,9 @@ from app.models.enums import Outcome, PaymentVerdict
 # An extra check doesn't count, because clients don't report how it ended.
 STOPPED = (Outcome.HOLD, Outcome.BLOCK)
 
+# Blocked by the customer's own stop, which is the only reason without a rule.
+STOPPED_BY_CUSTOMER = Decision.reasons.contains([{"rule_id": None}])
+
 # The verdict that counts for each payment that has one.
 LATEST_VERDICTS = (
     select(PaymentReview.decision_id, PaymentReview.verdict)

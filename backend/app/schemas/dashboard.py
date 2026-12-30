@@ -42,8 +42,9 @@ class Fact(BaseModel):
 
 
 class DetailedReason(BaseModel):
-    rule_id: UUID
-    rule_version: int
+    # Both are empty when the customer had stopped their payments, which isn't a rule.
+    rule_id: UUID | None
+    rule_version: int | None
     rule: str
     outcome: Outcome
     message: str

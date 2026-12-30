@@ -79,8 +79,9 @@ export type TransactionDetail = TransactionSummary & {
   idempotency_key: string;
   latency_ms: number;
   reasons: {
-    rule_id: string;
-    rule_version: number;
+    /** Null when the customer had stopped their payments, which isn't a rule. */
+    rule_id: string | null;
+    rule_version: number | null;
     rule: string;
     outcome: Outcome;
     message: string;

@@ -77,6 +77,17 @@ class DecisionResponse(BaseModel):
     reasons: list[Reason]
 
 
+class PaymentStopRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    customer_id: Reference
+
+
+class PaymentStopConfirmation(BaseModel):
+    customer_id: str
+    stopped_at: datetime
+
+
 class PaymentReport(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

@@ -1,4 +1,4 @@
-from app.models.accounts import AccountReview, Transfer
+from app.models.accounts import AccountReview, PaymentStop, Transfer
 from app.models.audit import AuditLog
 from app.models.base import Base
 from app.models.decisions import Case, CaseNote, Decision, PaymentReview
@@ -19,6 +19,7 @@ __all__ = [
     "Device",
     "Event",
     "PaymentReview",
+    "PaymentStop",
     "Rule",
     "RuleVersion",
     "StaffSession",

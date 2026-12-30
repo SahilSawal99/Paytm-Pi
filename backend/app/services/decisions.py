@@ -10,15 +10,15 @@ from sqlalchemy.sql.dml import ReturningInsert
 from app.models import Case, Customer, CustomerDevice, Decision, Device, Event, Rule
 from app.models.enums import EventType, Outcome
 from app.rules.counters import Counters
-from app.rules.engine import evaluate
+from app.rules.engine import PAYMENTS_STOPPED, evaluate
 from app.rules.fields import Facts, FieldName
 from app.schemas.decisions import DecisionRequest, LoginEvent, PaymentEvent, PromoEvent
-from app.services.accounts import account_facts, record_transfer
+from app.services.accounts import look_up_accounts, record_transfer
 
 NEEDS_REVIEW = {Outcome.HOLD, Outcome.BLOCK}
 
 
-def _save_reference(model: type[Customer] | type[Device]) -> ReturningInsert[tuple[UUID]]:
+def _save_reference(model: type[Customer] | type[Device]) -> ReturningInsert[UUID]:
     statement = insert(model)
     # Updating the row to the same value is what returns and locks an existing one.
     return statement.on_conflict_do_update(
@@ -107,12 +107,17 @@ async def decide(
         FieldName.DEVICE_AGE_HOURS: round(max(device_age, 0), 2),
         **await counters.count(session, event),
     }
+    stopped = False
     if event.amount_paise is not None:
         facts[FieldName.AMOUNT_PAISE] = event.amount_paise
-        facts |= await account_facts(session, event, request.customer_id)
+        account_facts, stopped = await look_up_accounts(session, event, request.customer_id)
+        facts |= account_facts
 
-    rules = await session.scalars(ENABLED_RULES, {"type": event.type})
-    outcome, reasons = evaluate(rules, facts)
+    if stopped:
+        outcome, reasons = PAYMENTS_STOPPED
+    else:
+        rules = await session.scalars(ENABLED_RULES, {"type": event.type})
+        outcome, reasons = evaluate(rules, facts)
 
     decision = Decision(
         event_id=event.id,
@@ -124,7 +129,8 @@ async def decide(
     session.add(decision)
     await session.flush()
     if event.type == EventType.PAYMENT and outcome in NEEDS_REVIEW:
-        session.add(Case(decision_id=decision.id))
+        if not stopped:  # The customer asked for the block, so there is nothing to review.
+            session.add(Case(decision_id=decision.id))
     elif event.type == EventType.PAYMENT:
         record_transfer(session, decision, event, request.customer_id)
     await session.commit()

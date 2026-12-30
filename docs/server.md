@@ -133,8 +133,9 @@ docker compose run --rm backup rclone copy elsewhere:YOUR_BUCKET /app/backups
   reached, and can't reach the internet.
 - HTTPS certificates come from Let's Encrypt and renew by themselves.
 - Each visitor's IP address has a limit: 10 sign-ins at once and then 1 per second, 200 dashboard
-  requests at once and then 50 per second, and twice what one API key may do for `/v1/`. Change
-  them in `server/routes.yml`.
+  requests at once and then 50 per second, and twice what one API key may do for `/v1/`.
+  Requests to stop a customer's payments are counted separately, so a flood of payments can't get
+  them refused. Change the limits in `server/routes.yml`.
 - The API's documentation pages aren't public.
 
 This is one server, so RiskShield is down while the server is.

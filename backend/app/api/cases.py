@@ -9,6 +9,7 @@ from app.models.enums import CaseStatus, Outcome
 from app.schemas.common import Page, PageParams
 from app.schemas.dashboard import CaseDetail, CaseNoteCreate, CaseSummary
 from app.services import cases as service
+from app.services.payment_stops import PaymentsStoppedError
 
 router = APIRouter(prefix="/cases", tags=["cases"])
 
@@ -80,4 +81,9 @@ async def _resolve(
     except service.CaseAlreadyResolvedError:
         raise HTTPException(
             status.HTTP_409_CONFLICT, "Someone has already resolved this case."
+        ) from None
+    except PaymentsStoppedError:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "This customer's payments are stopped. Reject this one, or allow payments again first.",
         ) from None

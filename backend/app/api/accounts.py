@@ -3,6 +3,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from app.api.dependencies import CurrentUser, SessionDep
+from app.models import User
 from app.schemas.accounts import (
     AccountDetail,
     AccountFilter,
@@ -10,11 +11,14 @@ from app.schemas.accounts import (
     AccountReviewCreate,
     AccountReviewResponse,
     AccountSummary,
+    PaymentsAllow,
+    PaymentStopResponse,
 )
 from app.schemas.common import Page, PageParams, TimeRange
 from app.schemas.decisions import Reference
 from app.services import account_pages as pages
 from app.services import accounts as service
+from app.services.payment_stops import NothingToChangeError, change_by_staff
 
 router = APIRouter(prefix="/accounts", tags=["accounts"])
 
@@ -72,3 +76,39 @@ async def review_account(
         )
     except service.AccountNotFoundError:
         raise NOT_FOUND from None
+
+
+@router.post("/{account_id}/stop-payments", status_code=status.HTTP_201_CREATED)
+async def stop_payments(
+    account_id: Reference, request: Request, user: CurrentUser, session: SessionDep
+) -> PaymentStopResponse:
+    """Block every payment this customer makes from now on, until staff allow them again."""
+    return await _change_payments(session, request, user, account_id, note=None)
+
+
+@router.post("/{account_id}/allow-payments", status_code=status.HTTP_201_CREATED)
+async def allow_payments(
+    account_id: Reference,
+    body: PaymentsAllow,
+    request: Request,
+    user: CurrentUser,
+    session: SessionDep,
+) -> PaymentStopResponse:
+    """Undo a stop. The note says how staff checked that it was really the customer who asked."""
+    return await _change_payments(session, request, user, account_id, note=body.note)
+
+
+async def _change_payments(
+    session: SessionDep, request: Request, user: User, account_id: str, *, note: str | None
+) -> PaymentStopResponse:
+    try:
+        return await change_by_staff(session, request, user, account_id, note=note)
+    except service.AccountNotFoundError:
+        raise NOT_FOUND from None
+    except NothingToChangeError:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "This customer's payments aren't stopped."
+            if note
+            else "This customer's payments are already stopped.",
+        ) from None

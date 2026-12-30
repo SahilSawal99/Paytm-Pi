@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import BigInteger, CheckConstraint, ForeignKey, Index, String, Text
+from sqlalchemy import BigInteger, CheckConstraint, ForeignKey, Index, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, CreatedAt, UuidPk, one_of
@@ -50,3 +50,28 @@ class AccountReview(Base):
     reviewed_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
     expires_at: Mapped[datetime | None]
     created_at: Mapped[CreatedAt]
+
+
+class PaymentStop(Base):
+    """A customer's payments being stopped, or allowed again. The latest one, by ID, counts."""
+
+    __tablename__ = "payment_stops"
+    __table_args__ = (
+        CheckConstraint("(api_key_id IS NULL) <> (changed_by IS NULL)", name="one_source"),
+        # Otherwise a thief who has the customer's phone could undo the stop.
+        CheckConstraint("stopped OR changed_by IS NOT NULL", name="allowed_by_staff"),
+        # Says how staff checked that it was really the customer who asked.
+        CheckConstraint("stopped = (note IS NULL)", name="note"),
+        Index(None, "customer_id", "id"),
+    )
+
+    id: Mapped[UuidPk]
+    customer_id: Mapped[UUID] = mapped_column(ForeignKey("customers.id"))
+    stopped: Mapped[bool]
+    # The client whose app asked for it, or the staff member who did it.
+    api_key_id: Mapped[UUID | None] = mapped_column(ForeignKey("api_keys.id"))
+    changed_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
+    note: Mapped[str | None] = mapped_column(Text)
+    # Not now(), which is when the request started. It may have waited for a payment to finish,
+    # and that payment shouldn't look as if it got through after the stop.
+    created_at: Mapped[datetime] = mapped_column(server_default=text("clock_timestamp()"))

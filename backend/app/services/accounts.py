@@ -3,10 +3,10 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import Request
-from sqlalchemy import DateTime, Select, String, bindparam, exists, func, or_, select, true
+from sqlalchemy import DateTime, Select, String, Uuid, bindparam, exists, func, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import AccountReview, Customer, Decision, Event, Transfer, User
+from app.models import AccountReview, Customer, Decision, Event, PaymentStop, Transfer, User
 from app.models.enums import AccountVerdict, Outcome
 from app.rules.fields import Facts, FieldName
 from app.schemas.accounts import AccountReviewResponse
@@ -99,7 +99,17 @@ def current_verdict(account_ref: Any) -> Select[tuple[str | None]]:
     )
 
 
-def _money_and_verdicts(payer: Any, payee: Any, since: Any) -> Select[Any]:
+def payments_stopped(customer_id: Any) -> Select[bool]:
+    """Whether the customer's payments are stopped now. Nothing means they never were."""
+    return (
+        select(PaymentStop.stopped)
+        .where(PaymentStop.customer_id == customer_id)
+        .order_by(PaymentStop.id.desc())
+        .limit(1)
+    )
+
+
+def _about_accounts(customer_id: Any, payer: Any, payee: Any, since: Any) -> Select[Any]:
     # Counting 64-bit hashes takes half as long as counting the IDs themselves, which matters for
     # a busy shop. The chance that two of 50,000 IDs share a hash is about 1 in 10 billion.
     sender = func.hashtextextended(Transfer.payer_ref, 0)
@@ -122,23 +132,31 @@ def _money_and_verdicts(payer: Any, payee: Any, since: Any) -> Select[Any]:
         sent.c.amount.label("sent"),
         current_verdict(payer).scalar_subquery().label("payer"),
         current_verdict(payee).scalar_subquery().label("payee"),
+        payments_stopped(customer_id).scalar_subquery().label("stopped"),
     ).select_from(received.join(sent, true()))
 
 
 # Built once, because building it again for every payment takes noticeable time.
-MONEY_AND_VERDICTS = _money_and_verdicts(
+ABOUT_ACCOUNTS = _about_accounts(
+    bindparam("customer_id", type_=Uuid),
     bindparam("payer", type_=String),
     bindparam("payee", type_=String),
     bindparam("since", type_=DateTime(timezone=True)),
 )
 
 
-async def account_facts(session: AsyncSession, event: Event, payer_ref: str) -> Facts:
-    """How money has flowed through the payer's account, and what staff decided about it."""
+async def look_up_accounts(
+    session: AsyncSession, event: Event, payer_ref: str
+) -> tuple[Facts, bool]:
+    """How money has flowed through the payer's account, and what staff decided about it.
+
+    Also whether the payer's payments are stopped, which isn't a fact for rules.
+    """
     row = (
         await session.execute(
-            MONEY_AND_VERDICTS,
+            ABOUT_ACCOUNTS,
             {
+                "customer_id": event.customer_id,
                 "payer": payer_ref,
                 "payee": event.payee_ref,
                 "since": event.received_at - WINDOW,
@@ -150,13 +168,14 @@ async def account_facts(session: AsyncSession, event: Event, payer_ref: str) -> 
     sent_paise = int(row.sent)
     if event.payee_ref != payer_ref:
         sent_paise += event.amount_paise or 0
-    return {
+    facts: Facts = {
         FieldName.SENDERS_24H: row.senders,
         FieldName.RECEIVED_24H_PAISE: received_paise,
         FieldName.PASSED_ON_PERCENT_24H: percent(sent_paise, received_paise),
         FieldName.PAYER_CLEARED: int(row.payer == AccountVerdict.CLEARED),
         FieldName.CONFIRMED_MULE: int(AccountVerdict.MULE in (row.payer, row.payee)),
     }
+    return facts, bool(row.stopped)
 
 
 def percent(part: int, whole: int) -> float:

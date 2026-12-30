@@ -20,6 +20,22 @@ class Verdict(NamedTuple):
     reasons: list[dict[str, Any]]
 
 
+# The answer to every payment by a customer who stopped their payments. It isn't a rule, so nobody
+# can edit it or turn it off by accident, and its reason has no rule_id.
+PAYMENTS_STOPPED = Verdict(
+    Outcome.BLOCK,
+    [
+        {
+            "rule_id": None,
+            "rule_version": None,
+            "rule": "Payments stopped by the customer",
+            "outcome": Outcome.BLOCK,
+            "message": "All payments are blocked until staff allow them again",
+        }
+    ],
+)
+
+
 def evaluate(rules: Iterable[Rule], facts: Facts) -> Verdict:
     """The strongest outcome of all matching rules, or allow if none match."""
     reasons: list[dict[str, Any]] = []

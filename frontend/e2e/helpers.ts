@@ -65,5 +65,17 @@ export async function reportPayment(
   expect(response.status()).toBe(200);
 }
 
+/** Stop all of a customer's payments, as their app would. */
+export async function stopPayments(
+  request: APIRequestContext,
+  customer_id: string,
+): Promise<void> {
+  const response = await request.post(`${E2E_API_URL}/v1/payment-stops`, {
+    headers: { "X-API-Key": E2E_API_KEY },
+    data: { customer_id },
+  });
+  expect(response.status()).toBe(200);
+}
+
 export const rowFor = (page: Page, text: string): Locator =>
   page.getByRole("row").filter({ hasText: text });

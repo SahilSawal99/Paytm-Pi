@@ -18,6 +18,7 @@ from app.models import (
     Device,
     Event,
     PaymentReview,
+    PaymentStop,
     Transfer,
     User,
 )
@@ -188,5 +189,43 @@ async def test_invalid_payment_review_is_rejected(
     await session.flush()
     values = {"verdict": "fraud", "source": "staff", "note": "n", "reviewed_by": user.id} | changes
     session.add(PaymentReview(decision_id=decision.id, **values))
+    with pytest.raises(IntegrityError, match=constraint):
+        await session.flush()
+
+
+@pytest.mark.parametrize(
+    ("changes", "constraint"),
+    [
+        ({}, None),
+        ({"stopped": False, "note": "n"}, None),
+        ({"by": "client"}, None),
+        ({"by": "both"}, "ck_payment_stops_one_source"),
+        ({"by": "nobody"}, "ck_payment_stops_one_source"),
+        ({"by": "client", "stopped": False, "note": "n"}, "ck_payment_stops_allowed_by_staff"),
+        ({"stopped": False}, "ck_payment_stops_note"),
+        ({"note": "n"}, "ck_payment_stops_note"),
+    ],
+)
+async def test_only_staff_with_a_note_can_undo_a_payment_stop(
+    session: AsyncSession, changes: dict[str, Any], constraint: str | None
+) -> None:
+    customer = Customer(external_ref="cust_1")
+    key = ApiKey(name="test", key_hash="a" * 64)
+    user = User(email="reviewer@example.com", password_hash="x", role="analyst")  # noqa: S106
+    session.add_all([customer, key, user])
+    await session.flush()
+    values: dict[str, Any] = {"stopped": True, "note": None, "by": "staff"} | changes
+    by = values.pop("by")
+    session.add(
+        PaymentStop(
+            customer_id=customer.id,
+            api_key_id=key.id if by in ("client", "both") else None,
+            changed_by=user.id if by in ("staff", "both") else None,
+            **values,
+        )
+    )
+    if constraint is None:
+        await session.flush()
+        return
     with pytest.raises(IntegrityError, match=constraint):
         await session.flush()

@@ -55,7 +55,11 @@ async def test_account_page_shows_the_last_24_hours_and_its_reviews(
         "sent_24h_paise": 47_999,
         "passed_on_percent_24h": 79.9,
     }
-    assert await read(analyst, f"/{account}") == {**figures, "reviews": []}
+    assert await read(analyst, f"/{account}") == {
+        **figures,
+        "reviews": [],
+        "payment_stops": [],
+    }
 
     mule = await review(analyst, account, "mule", "First")
     cleared = await review(analyst, account, "cleared", "Second")

@@ -173,7 +173,12 @@ async def use_every_table(settings: Settings) -> None:
                 headers={"X-API-Key": API_KEY},
                 json={"decision_id": allowed["decision_id"], "verdict": "fraud"},
             )
-            assert reported.status_code == 200
+            stopped = await client.post(
+                "/v1/payment-stops",
+                headers={"X-API-Key": API_KEY},
+                json={"customer_id": "cust_stopped"},
+            )
+            assert reported.status_code == stopped.status_code == 200
 
 
 @pytest.fixture(scope="module")
@@ -287,8 +292,9 @@ def test_an_older_backup_is_brought_up_to_date(own: Settings, tmp_path: Path) ->
     command.downgrade(alembic_config(own), "5d0e7c3b81f2")
     old = save_backup(own, folder=tmp_path / "old")
     assert restore(own, old, yes, folder=tmp_path / "saved")
-    # That version had no payment reviews, so there are none to bring back.
-    assert contents(own) == before | {"staff_sessions": [], "payment_reviews": []}
+    # That version had no payment reviews or stops, so there are none to bring back.
+    gone: dict[str, list[str]] = {"staff_sessions": [], "payment_reviews": [], "payment_stops": []}
+    assert contents(own) == before | gone
     assert structure(own, tmp_path) == before_structure
     assert restore(own, file, yes, folder=tmp_path / "end")
 

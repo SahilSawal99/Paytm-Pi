@@ -38,7 +38,7 @@ from app.schemas.rules import (
     RuleTestVerdicts,
 )
 from app.services.time_limit import time_limit
-from app.services.verdicts import LATEST_VERDICTS, Truth, truth
+from app.services.verdicts import LATEST_VERDICTS, STOPPED_BY_CUSTOMER, Truth, truth
 
 EXAMPLES = 10
 TIME_LIMIT_MS = 10_000
@@ -81,7 +81,8 @@ async def _replay(session: AsyncSession, rule: RuleTestRequest) -> RuleTestRespo
         )
         .join(Event, Event.id == Decision.event_id)
         .outerjoin(LATEST_VERDICTS, LATEST_VERDICTS.c.decision_id == Decision.id)
-        .where(Event.type == rule.event_type)
+        # No rule could have changed what happened to a payment that the customer had stopped.
+        .where(Event.type == rule.event_type, ~STOPPED_BY_CUSTOMER)
     )
     if rule.range.length:
         query = query.where(Decision.created_at > func.now() - rule.range.length)

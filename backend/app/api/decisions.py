@@ -14,10 +14,13 @@ from app.schemas.decisions import (
     DecisionResponse,
     PaymentReport,
     PaymentReportResponse,
+    PaymentStopConfirmation,
+    PaymentStopRequest,
     Reason,
 )
 from app.services.decisions import IdempotencyConflictError, decide
 from app.services.payment_reviews import NotAPaymentError, report_payment
+from app.services.payment_stops import stop_for_client
 from app.services.transactions import TransactionNotFoundError
 
 router = APIRouter(prefix="/v1", tags=["decisions"])
@@ -115,3 +118,18 @@ async def create_report(
     return PaymentReportResponse(
         decision_id=review.decision_id, verdict=review.verdict, reported_at=review.created_at
     )
+
+
+@router.post("/payment-stops", responses={429: TOO_MANY})
+async def stop_payments(
+    body: PaymentStopRequest, request: Request, session: SessionDep, api_key_id: ApiKeyId
+) -> PaymentStopConfirmation:
+    """Block every payment a customer makes, because they suspect fraud.
+
+    Once this answers, no later payment gets through, whichever API key sends it. Payments that
+    already went through aren't called back. Only staff can allow payments again. Sending this
+    again while payments are stopped changes nothing, so it is safe to retry.
+    """
+    _check_rate(request.app.state.stop_limiter, api_key_id)
+    stop = await stop_for_client(session, api_key_id, body.customer_id)
+    return PaymentStopConfirmation(customer_id=body.customer_id, stopped_at=stop.created_at)

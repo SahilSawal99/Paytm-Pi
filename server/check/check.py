@@ -280,6 +280,21 @@ async def flood(
     return Counter(await asyncio.gather(*(one() for _ in range(times))))
 
 
+async def stop_payments_until(done: asyncio.Task[Any], key: dict[str, str]) -> Counter[int]:
+    """On a connection of its own, or each request would wait behind the flood's."""
+    answers: Counter[int] = Counter()
+    async with httpx.AsyncClient(
+        base_url=SITE, verify=trust_only_the_test_authority(), timeout=30
+    ) as client:
+        while not done.done():
+            stop = await client.post(
+                "/v1/payment-stops", headers=key, json={"customer_id": "cust_stop"}
+            )
+            answers[stop.status_code] += 1
+            await asyncio.sleep(0.03)
+    return answers
+
+
 async def check_floods(client: httpx.AsyncClient, server: Server, report: Report) -> None:
     key = {"X-API-Key": server.settings["SEED_API_KEY"]}
     await asyncio.sleep(2)  # The simulator may have just used up what the key is allowed.
@@ -287,11 +302,17 @@ async def check_floods(client: httpx.AsyncClient, server: Server, report: Report
     report("90 decisions at once are all answered", found == {200: 90}, found)
 
     started = time.monotonic()
-    found = await flood(client, 1500, "/v1/decisions", {"X-API-Key": "wrong"}, decision("c"))
+    flooding = asyncio.create_task(
+        flood(client, 1500, "/v1/decisions", {"X-API-Key": "wrong"}, decision("c"))
+    )
+    stops = await stop_payments_until(flooding, key)
+    found = await flooding
     # 200 at once and 200 a second, with a little room for timing.
     most = 200 * (time.monotonic() - started + 1) * 1.1
     expected = found.keys() == {401, 429} and found[401] <= most
     report("a flood with a wrong key is held to the limit", expected, (found, most))
+    works = stops.keys() == {200} and stops[200] >= 10
+    report("a customer's payments can be stopped during the flood", works, stops)
 
     wrong = {"email": "nobody@example.com", "password": "guess"}
     found = await flood(client, 60, "/api/auth/login", ORIGIN, wrong)

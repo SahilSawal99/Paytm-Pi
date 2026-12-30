@@ -12,6 +12,7 @@ from app.schemas.dashboard import CaseDetail, CaseNoteResponse, CaseSummary
 from app.services import audit
 from app.services.accounts import record_approved_transfer
 from app.services.payment_reviews import record_case_verdict
+from app.services.payment_stops import require_payments_allowed
 from app.services.transactions import get_transaction
 
 
@@ -116,6 +117,7 @@ async def resolve_case(
         await _require_case(session, case_id)
         raise CaseAlreadyResolvedError
     if status == CaseStatus.APPROVED:
+        await require_payments_allowed(session, resolved.decision_id)
         await record_approved_transfer(session, resolved.decision_id)
     record_case_verdict(session, resolved)
 

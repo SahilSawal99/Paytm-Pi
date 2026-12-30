@@ -12,6 +12,11 @@ http:
       rule: "{{ $site }} && PathPrefix(`/api/`)"
       middlewares: [dashboard-limit, small-requests]
       service: api
+    # Counted separately, so a flood of payments can't get an emergency stop refused.
+    payment-stops:
+      rule: "{{ $site }} && Path(`/v1/payment-stops`)"
+      middlewares: [payment-stops-limit, small-requests]
+      service: api
     decisions:
       rule: "{{ $site }} && PathPrefix(`/v1/`)"
       middlewares: [decisions-limit, small-requests]
@@ -35,6 +40,10 @@ http:
       rateLimit: { average: 50, burst: 200 }
     # Twice what one API key may do, so it only stops floods. The API has the exact limit.
     decisions-limit:
+      rateLimit:
+        average: {{ mul 2 (env "DECISIONS_PER_SECOND" | int) }}
+        burst: {{ mul 2 (env "DECISIONS_PER_SECOND" | int) }}
+    payment-stops-limit:
       rateLimit:
         average: {{ mul 2 (env "DECISIONS_PER_SECOND" | int) }}
         burst: {{ mul 2 (env "DECISIONS_PER_SECOND" | int) }}

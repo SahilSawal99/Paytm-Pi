@@ -6,7 +6,7 @@ from sqlalchemy import Select, Subquery, func, literal, or_, select, union
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import AccountReview, Customer, Event, Transfer, User
+from app.models import AccountReview, Customer, Event, PaymentStop, Transfer, User
 from app.models.enums import AccountVerdict
 from app.schemas.accounts import (
     AccountDetail,
@@ -15,6 +15,7 @@ from app.schemas.accounts import (
     AccountNetwork,
     AccountReviewResponse,
     AccountSummary,
+    PaymentStopResponse,
 )
 from app.schemas.common import Page, PageParams, TimeRange
 from app.services.accounts import WINDOW, AccountNotFoundError, account_exists, percent
@@ -54,6 +55,13 @@ async def get_account(session: AsyncSession, account_ref: str) -> AccountDetail:
         .where(AccountReview.account_ref == account_ref)
         .order_by(AccountReview.created_at.desc(), AccountReview.id.desc())
     )
+    stops = await session.execute(
+        select(PaymentStop, User.email)
+        .join(Customer, Customer.id == PaymentStop.customer_id)
+        .outerjoin(User, User.id == PaymentStop.changed_by)
+        .where(Customer.external_ref == account_ref)
+        .order_by(PaymentStop.id.desc())
+    )
     return AccountDetail(
         **_summary(row).model_dump(),
         reviews=[
@@ -66,6 +74,12 @@ async def get_account(session: AsyncSession, account_ref: str) -> AccountDetail:
                 expires_at=review.expires_at,
             )
             for review, email in reviews
+        ],
+        payment_stops=[
+            PaymentStopResponse(
+                stopped=stop.stopped, note=stop.note, changed_by=email, created_at=stop.created_at
+            )
+            for stop, email in stops
         ],
     )
 
