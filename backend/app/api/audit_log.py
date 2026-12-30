@@ -17,6 +17,7 @@ class AuditCategory(StrEnum):
     RULE = "rule"
     CASE = "case"
     ACCOUNT = "account"
+    PAYMENT = "payment"
 
 
 @router.get("/audit-log")

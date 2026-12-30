@@ -155,7 +155,8 @@ async def use_every_table(settings: Settings) -> None:
             await seed_rules(session)
             session.add(User(email=ADMIN, password_hash=hash_password(PASSWORD), role="admin"))
         async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
-            assert (await pay(client, "cust_a", 100))["outcome"] == "allow"
+            allowed = await pay(client, "cust_a", 100)
+            assert allowed["outcome"] == "allow"
             assert (await pay(client, "cust_b", 25_000))["outcome"] == "hold"
             signed_in = await client.post(
                 "/api/auth/login", json={"email": ADMIN, "password": PASSWORD}
@@ -167,12 +168,26 @@ async def use_every_table(settings: Settings) -> None:
                 "/api/accounts/cust_a/review", json={"verdict": "mule", "note": "Seen before"}
             )
             assert noted.status_code == reviewed.status_code == 201
+            reported = await client.post(
+                "/v1/reports",
+                headers={"X-API-Key": API_KEY},
+                json={"decision_id": allowed["decision_id"], "verdict": "fraud"},
+            )
+            assert reported.status_code == 200
 
 
 @pytest.fixture(scope="module")
 def own(settings: Settings) -> Settings:
-    """A database with something in every table. Failed restores must leave it as it is."""
-    own = settings.model_copy(update={"postgres_db": "riskshield_test_backup"})
+    """A database with something in every table. Failed restores must leave it as it is.
+
+    With a Redis database number of its own too, so these tests can run beside the others.
+    """
+    own = settings.model_copy(
+        update={
+            "postgres_db": "riskshield_test_backup",
+            "redis_url": settings.redis_url.rsplit("/", 1)[0] + "/12",
+        }
+    )
     for name in leftovers(own):
         run(own, "postgres", f'DROP DATABASE "{name}"')
     recreate_database(own)
@@ -272,7 +287,8 @@ def test_an_older_backup_is_brought_up_to_date(own: Settings, tmp_path: Path) ->
     command.downgrade(alembic_config(own), "5d0e7c3b81f2")
     old = save_backup(own, folder=tmp_path / "old")
     assert restore(own, old, yes, folder=tmp_path / "saved")
-    assert contents(own) == before | {"staff_sessions": []}
+    # That version had no payment reviews, so there are none to bring back.
+    assert contents(own) == before | {"staff_sessions": [], "payment_reviews": []}
     assert structure(own, tmp_path) == before_structure
     assert restore(own, file, yes, folder=tmp_path / "end")
 

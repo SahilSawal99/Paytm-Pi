@@ -3,7 +3,7 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Case, Customer, Decision, Device, Event
+from app.models import Case, Customer, Decision, Device, Event, PaymentReview, User
 from app.models.enums import EventType, Outcome
 from app.rules.fields import RULE_FIELDS
 from app.schemas.common import Page, PageParams, TimeRange
@@ -11,6 +11,7 @@ from app.schemas.dashboard import (
     CaseLink,
     DetailedReason,
     Fact,
+    PaymentReviewResponse,
     TransactionDetail,
     TransactionSummary,
 )
@@ -83,6 +84,21 @@ async def get_transaction(session: AsyncSession, decision_id: UUID) -> Transacti
     if row is None:
         raise TransactionNotFoundError
     decision, event, customer_ref, device_ref, case = row
+    reviews = [
+        PaymentReviewResponse(
+            verdict=review.verdict,
+            source=review.source,
+            note=review.note,
+            reviewed_by=reviewer,
+            created_at=review.created_at,
+        )
+        for review, reviewer in await session.execute(
+            select(PaymentReview, User.email)
+            .outerjoin(User, User.id == PaymentReview.reviewed_by)
+            .where(PaymentReview.decision_id == decision_id)
+            .order_by(PaymentReview.id.desc())
+        )
+    ]
     return TransactionDetail(
         decision_id=decision.id,
         type=event.type,
@@ -105,4 +121,6 @@ async def get_transaction(session: AsyncSession, decision_id: UUID) -> Transacti
             if name in decision.facts
         ],
         case=CaseLink(id=case.id, status=case.status) if case else None,
+        verdict=reviews[0].verdict if reviews else None,
+        reviews=reviews,
     )

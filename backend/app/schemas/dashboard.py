@@ -6,7 +6,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
-from app.models.enums import CaseStatus, EventType, Outcome
+from app.models.enums import CaseStatus, EventType, Outcome, PaymentVerdict, ReviewSource
 from app.rules.fields import FieldName, Unit
 from app.schemas.common import NoteText
 
@@ -52,6 +52,23 @@ class CaseLink(BaseModel):
     status: CaseStatus
 
 
+class PaymentReviewCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    verdict: PaymentVerdict
+    note: NoteText
+
+
+class PaymentReviewResponse(BaseModel):
+    verdict: PaymentVerdict
+    source: ReviewSource
+    # Only staff who mark a payment directly leave one here.
+    note: str | None
+    # Empty when the client reported it.
+    reviewed_by: str | None
+    created_at: datetime
+
+
 class TransactionDetail(TransactionSummary):
     payee_id: str | None
     promo_code: str | None
@@ -63,6 +80,10 @@ class TransactionDetail(TransactionSummary):
     reasons: list[DetailedReason]
     facts: list[Fact]
     case: CaseLink | None
+    # Empty when nobody has said whether the payment was fraud.
+    verdict: PaymentVerdict | None
+    # Newest first. The first one is the verdict above.
+    reviews: list[PaymentReviewResponse]
 
 
 class CaseSummary(BaseModel):

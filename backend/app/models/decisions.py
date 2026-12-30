@@ -7,7 +7,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, CreatedAt, UuidPk, one_of
-from app.models.enums import CaseStatus, Outcome
+from app.models.enums import CaseStatus, Outcome, PaymentVerdict, ReviewSource
 
 
 class Decision(Base):
@@ -59,4 +59,26 @@ class CaseNote(Base):
     case_id: Mapped[UUID] = mapped_column(ForeignKey("cases.id"))
     author_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
     body: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[CreatedAt]
+
+
+class PaymentReview(Base):
+    """A verdict on a payment, for measuring decisions. The latest one, by ID, counts."""
+
+    __tablename__ = "payment_reviews"
+    __table_args__ = (
+        CheckConstraint(one_of("verdict", PaymentVerdict), name="verdict"),
+        CheckConstraint(one_of("source", ReviewSource), name="source"),
+        CheckConstraint("(source = 'client') = (reviewed_by IS NULL)", name="reviewer"),
+        # A case has notes of its own.
+        CheckConstraint("(source = 'staff') = (note IS NOT NULL)", name="note"),
+        Index(None, "decision_id", "id"),
+    )
+
+    id: Mapped[UuidPk]
+    decision_id: Mapped[UUID] = mapped_column(ForeignKey("decisions.id"))
+    verdict: Mapped[str] = mapped_column(String(20))
+    source: Mapped[str] = mapped_column(String(20))
+    note: Mapped[str | None] = mapped_column(Text)
+    reviewed_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[CreatedAt]

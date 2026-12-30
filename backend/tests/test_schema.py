@@ -17,6 +17,7 @@ from app.models import (
     Decision,
     Device,
     Event,
+    PaymentReview,
     Transfer,
     User,
 )
@@ -163,5 +164,29 @@ async def test_invalid_account_review_is_rejected(
             expires_at=datetime.now(UTC) if expires else None,
         )
     )
+    with pytest.raises(IntegrityError, match=constraint):
+        await session.flush()
+
+
+@pytest.mark.parametrize(
+    ("changes", "constraint"),
+    [
+        ({"verdict": "maybe"}, "ck_payment_reviews_verdict"),
+        ({"source": "rumour", "note": None}, "ck_payment_reviews_source"),
+        ({"source": "client", "note": None}, "ck_payment_reviews_reviewer"),
+        ({"reviewed_by": None}, "ck_payment_reviews_reviewer"),
+        ({"note": None}, "ck_payment_reviews_note"),
+        ({"source": "case"}, "ck_payment_reviews_note"),
+    ],
+)
+async def test_invalid_payment_review_is_rejected(
+    session: AsyncSession, changes: dict[str, Any], constraint: str
+) -> None:
+    decision = await make_decision(session)
+    user = User(email="reviewer@example.com", password_hash="x", role="analyst")  # noqa: S106
+    session.add(user)
+    await session.flush()
+    values = {"verdict": "fraud", "source": "staff", "note": "n", "reviewed_by": user.id} | changes
+    session.add(PaymentReview(decision_id=decision.id, **values))
     with pytest.raises(IntegrityError, match=constraint):
         await session.flush()

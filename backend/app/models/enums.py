@@ -36,3 +36,14 @@ class CaseStatus(StrEnum):
 class AccountVerdict(StrEnum):
     MULE = "mule"
     CLEARED = "cleared"
+
+
+class PaymentVerdict(StrEnum):
+    FRAUD = "fraud"
+    GENUINE = "genuine"
+
+
+class ReviewSource(StrEnum):
+    CLIENT = "client"  # reported through the API
+    STAFF = "staff"
+    CASE = "case"  # staff approved or rejected its case

@@ -11,6 +11,7 @@ from app.schemas.common import Page, PageParams
 from app.schemas.dashboard import CaseDetail, CaseNoteResponse, CaseSummary
 from app.services import audit
 from app.services.accounts import record_approved_transfer
+from app.services.payment_reviews import record_case_verdict
 from app.services.transactions import get_transaction
 
 
@@ -116,6 +117,7 @@ async def resolve_case(
         raise CaseAlreadyResolvedError
     if status == CaseStatus.APPROVED:
         await record_approved_transfer(session, resolved.decision_id)
+    record_case_verdict(session, resolved)
 
     case = await get_case(session, case_id)
     audit.record(

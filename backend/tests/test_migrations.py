@@ -69,7 +69,7 @@ def run(settings: Settings, sql: str) -> list[Any]:
     return asyncio.run(execute())
 
 
-def test_earlier_payments_become_transfers(settings: Settings) -> None:
+def test_earlier_payments_get_transfers_and_verdicts(settings: Settings) -> None:
     own = settings.model_copy(update={"postgres_db": "riskshield_test_backfill"})
     recreate_database(own)
     config = alembic_config(own)
@@ -85,6 +85,21 @@ def test_earlier_payments_become_transfers(settings: Settings) -> None:
         ("approved", "cust_1", 500, approved),
         ("challenged", "cust_1", 500, received),
         ("unblocked", "cust_1", 500, approved),
+    ]
+
+    # Cases resolved before payments had verdicts.
+    assert [
+        tuple(row)
+        for row in run(
+            own,
+            "SELECT payee_ref, r.verdict, r.source, r.created_at, u.email"
+            " FROM payment_reviews r JOIN decisions d ON d.id = r.decision_id"
+            " JOIN events e ON e.id = d.event_id JOIN users u ON u.id = r.reviewed_by ORDER BY 1",
+        )
+    ] == [
+        ("approved", "genuine", "case", approved, "a@example.com"),
+        ("rejected", "fraud", "case", approved, "a@example.com"),
+        ("unblocked", "genuine", "case", approved, "a@example.com"),
     ]
 
 

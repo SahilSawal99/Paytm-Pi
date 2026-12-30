@@ -41,6 +41,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="RiskShield API", version="1.0.0", lifespan=lifespan)
     app.state.settings = settings
     app.state.rate_limiter = RateLimiter(settings.decisions_per_second)
+    # Separate, so a large batch of reports can't get payments refused.
+    app.state.report_limiter = RateLimiter(settings.decisions_per_second)
 
     # Everything the dashboard calls. It signs in with a cookie, so writes check the origin.
     dashboard = APIRouter(prefix="/api", dependencies=[Depends(check_origin)])

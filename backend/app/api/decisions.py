@@ -9,8 +9,16 @@ from sqlalchemy import bindparam, select
 from app.api.dependencies import SessionDep
 from app.core.rate_limit import RateLimiter
 from app.models import ApiKey
-from app.schemas.decisions import DecisionRequest, DecisionResponse, Reason
+from app.schemas.decisions import (
+    DecisionRequest,
+    DecisionResponse,
+    PaymentReport,
+    PaymentReportResponse,
+    Reason,
+)
 from app.services.decisions import IdempotencyConflictError, decide
+from app.services.payment_reviews import NotAPaymentError, report_payment
+from app.services.transactions import TransactionNotFoundError
 
 router = APIRouter(prefix="/v1", tags=["decisions"])
 
@@ -25,20 +33,20 @@ def hash_api_key(key: str) -> str:
 
 
 async def get_api_key_id(
-    request: Request,
     session: SessionDep,
     key: Annotated[str | None, Security(_api_key_header)],
 ) -> UUID:
     if key:
         key_id = await session.scalar(ACTIVE_KEY, {"hash": hash_api_key(key)})
         if key_id:
-            _check_rate(request, key_id)
             return key_id
     raise HTTPException(status.HTTP_401_UNAUTHORIZED, "A valid X-API-Key header is required.")
 
 
-def _check_rate(request: Request, api_key_id: UUID) -> None:
-    limiter: RateLimiter = request.app.state.rate_limiter
+ApiKeyId = Annotated[UUID, Depends(get_api_key_id)]
+
+
+def _check_rate(limiter: RateLimiter, api_key_id: UUID) -> None:
     if wait := limiter.wait_seconds(api_key_id):
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS,
@@ -47,21 +55,22 @@ def _check_rate(request: Request, api_key_id: UUID) -> None:
         )
 
 
+TOO_MANY = {"description": "Too many requests. Wait for the seconds in Retry-After"}
+
+
 @router.post(
     "/decisions",
-    responses={
-        409: {"description": "Idempotency key reused"},
-        429: {"description": "Too many requests. Wait for the seconds in Retry-After"},
-    },
+    responses={409: {"description": "Idempotency key reused"}, 429: TOO_MANY},
 )
 async def create_decision(
     body: DecisionRequest,
     request: Request,
     session: SessionDep,
-    api_key_id: Annotated[UUID, Depends(get_api_key_id)],
+    api_key_id: ApiKeyId,
     idempotency_key: Annotated[str, Header(pattern=r"^[\x21-\x7E]{1,255}$")],
 ) -> DecisionResponse:
     """Score an event. Send the same Idempotency-Key again to retry safely."""
+    _check_rate(request.app.state.rate_limiter, api_key_id)
     try:
         decision = await decide(
             session, request.app.state.counters, api_key_id, idempotency_key, body
@@ -75,4 +84,34 @@ async def create_decision(
         decision_id=decision.id,
         outcome=decision.outcome,
         reasons=[Reason.model_validate(reason) for reason in decision.reasons],
+    )
+
+
+@router.post(
+    "/reports",
+    responses={
+        404: {"description": "No decision with this ID was made for this API key"},
+        429: TOO_MANY,
+    },
+)
+async def create_report(
+    body: PaymentReport, request: Request, session: SessionDep, api_key_id: ApiKeyId
+) -> PaymentReportResponse:
+    """Say whether a payment turned out to be fraud or genuine, however long ago it was.
+
+    Sending the same report again changes nothing, so it is safe to retry.
+    """
+    _check_rate(request.app.state.report_limiter, api_key_id)
+    try:
+        review = await report_payment(session, api_key_id, body.decision_id, body.verdict)
+    except TransactionNotFoundError:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "No decision with this ID was made for this API key."
+        ) from None
+    except NotAPaymentError:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "Only payments can be reported."
+        ) from None
+    return PaymentReportResponse(
+        decision_id=review.decision_id, verdict=review.verdict, reported_at=review.created_at
     )
