@@ -5,7 +5,7 @@ export type EventType = "payment" | "login" | "signup" | "promo";
 export type Outcome = "allow" | "challenge" | "hold" | "block";
 export type CaseStatus = "open" | "approved" | "rejected";
 export type RuleCategory =
-  "account_takeover" | "promo_abuse" | "transaction_fraud";
+  "account_takeover" | "promo_abuse" | "transaction_fraud" | "mule_account";
 export type Operator = "lt" | "lte" | "gt" | "gte" | "eq" | "ne";
 export type Unit = "paise" | "hours" | "count" | "percent" | "yes_no";
 

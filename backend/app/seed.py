@@ -15,7 +15,7 @@ from app.api.decisions import hash_api_key
 from app.core.config import SeedSettings, get_settings
 from app.core.database import create_engine
 from app.core.security import hash_password
-from app.models import ApiKey, Customer, CustomerDevice, Device, Rule, User
+from app.models import ApiKey, Customer, CustomerDevice, Device, Rule, RuleVersion, User
 from app.models.enums import EventType, Outcome, Role, RuleCategory
 from app.rules.conditions import Condition, ConditionGroup, Operator
 from app.rules.fields import FieldName
@@ -76,6 +76,31 @@ SEED_RULES = [
         ),
         outcome=Outcome.BLOCK,
     ),
+    RuleCreate(
+        name="Money passed on quickly",
+        category=RuleCategory.MULE_ACCOUNT,
+        event_type=EventType.PAYMENT,
+        condition=ConditionGroup(
+            all=[
+                Condition(field=FieldName.SENDERS_24H, op=Operator.GTE, value=5),
+                Condition(
+                    field=FieldName.RECEIVED_24H_PAISE, op=Operator.GTE, value=25_000 * RUPEE
+                ),
+                Condition(field=FieldName.PASSED_ON_PERCENT_24H, op=Operator.GTE, value=80),
+                Condition(field=FieldName.PAYER_CLEARED, op=Operator.EQ, value=0),
+            ]
+        ),
+        outcome=Outcome.HOLD,
+    ),
+    RuleCreate(
+        name="Confirmed mule",
+        category=RuleCategory.MULE_ACCOUNT,
+        event_type=EventType.PAYMENT,
+        condition=ConditionGroup(
+            all=[Condition(field=FieldName.CONFIRMED_MULE, op=Operator.EQ, value=1)]
+        ),
+        outcome=Outcome.BLOCK,
+    ),
 ]
 
 
@@ -109,13 +134,22 @@ async def seed_api_key(session: AsyncSession, key: SecretStr) -> bool:
     return result is not None
 
 
-async def seed_rules(session: AsyncSession) -> bool:
-    """Only into an empty table, so rules an admin has renamed don't come back."""
-    if await session.scalar(select(Rule.id).limit(1)):
-        return False
+async def seed_rules(session: AsyncSession) -> dict[str, bool]:
+    """Returns each starter rule and whether it was created.
+
+    The first version of every starter rule is kept with nobody as its author. Looking there
+    means a newer release adds only its new rules, and ones an admin renamed don't come back.
+    """
+    seeded_before = await session.scalars(
+        select(RuleVersion.snapshot["name"].astext).where(RuleVersion.changed_by.is_(None))
+    )
+    taken = {*seeded_before, *await session.scalars(select(Rule.name))}
+    created: dict[str, bool] = {}
     for rule in SEED_RULES:
-        await add_rule(session, rule, changed_by=None)
-    return True
+        created[rule.name] = rule.name not in taken
+        if created[rule.name]:
+            await add_rule(session, rule, changed_by=None)
+    return created
 
 
 async def seed_demo_customers(session: AsyncSession) -> bool:
@@ -156,7 +190,7 @@ async def seed_all(session: AsyncSession, seed: SeedSettings) -> dict[str, bool]
     return {
         **await seed_users(session, seed),
         "API key 'simulator'": await seed_api_key(session, seed.seed_api_key),
-        f"{len(SEED_RULES)} starter rules": await seed_rules(session),
+        **{f"Rule '{name}'": new for name, new in (await seed_rules(session)).items()},
         f"{DEMO_CUSTOMERS} demo customers": await seed_demo_customers(session),
     }
 

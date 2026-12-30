@@ -1,18 +1,83 @@
 from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import Select, func, literal, or_, select, true
+from fastapi import Request
+from sqlalchemy import Select, exists, func, literal, or_, select, true
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import AccountReview, Case, Customer, Decision, Event, Transfer
+from app.models import AccountReview, Case, Customer, Decision, Event, Transfer, User
 from app.models.enums import AccountVerdict, Outcome
 from app.rules.fields import Facts, FieldName
+from app.schemas.accounts import AccountReviewResponse
+from app.services import audit
 
 WINDOW = timedelta(hours=24)
+CLEARED_FOR = timedelta(days=30)
 
 # A challenge is counted as passed, because clients don't report how it ended.
 MONEY_MOVES = {Outcome.ALLOW, Outcome.CHALLENGE}
+
+
+AUDIT_ACTIONS = {
+    AccountVerdict.MULE: "account.marked_mule",
+    AccountVerdict.CLEARED: "account.cleared",
+}
+
+
+class AccountNotFoundError(Exception):
+    """No customer or payee has this ID, so it is most likely a typing mistake."""
+
+
+async def review_account(
+    session: AsyncSession,
+    request: Request,
+    user: User,
+    account_ref: str,
+    verdict: AccountVerdict,
+    note: str,
+) -> AccountReviewResponse:
+    """Save a verdict. Earlier ones stay as history, and payments use the new one at once."""
+    known = await session.scalar(
+        select(
+            or_(
+                exists().where(Customer.external_ref == account_ref),
+                exists().where(Event.payee_ref == account_ref),
+            )
+        )
+    )
+    if not known:
+        raise AccountNotFoundError
+
+    review = AccountReview(
+        account_ref=account_ref,
+        verdict=verdict,
+        note=note,
+        reviewed_by=user.id,
+        expires_at=func.now() + CLEARED_FOR if verdict == AccountVerdict.CLEARED else None,
+    )
+    session.add(review)
+    await session.flush()
+    await session.refresh(review)
+    audit.record(
+        session,
+        request,
+        AUDIT_ACTIONS[verdict],
+        actor_id=user.id,
+        target_type="account_review",
+        target_id=review.id,
+        details={"account_id": account_ref},
+    )
+    response = AccountReviewResponse(
+        account_id=account_ref,
+        verdict=verdict,
+        note=note,
+        reviewed_by=user.email,
+        created_at=review.created_at,
+        expires_at=review.expires_at,
+    )
+    await session.commit()
+    return response
 
 
 async def account_facts(session: AsyncSession, event: Event, payer_ref: str) -> Facts:

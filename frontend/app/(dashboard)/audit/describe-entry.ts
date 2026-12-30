@@ -43,6 +43,10 @@ export function describeEntry({ action, details, target_id }: AuditEntry): {
       return { text: `Rejected payment: ${payment()}`, ...caseLink };
     case "case.note_added":
       return { text: "Added a note to a case", ...caseLink };
+    case "account.marked_mule":
+      return { text: `Marked account ${details.account_id} as a mule` };
+    case "account.cleared":
+      return { text: `Cleared account ${details.account_id}` };
     default:
       return { text: action };
   }

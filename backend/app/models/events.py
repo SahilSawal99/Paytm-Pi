@@ -1,7 +1,15 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import BigInteger, CheckConstraint, ForeignKey, Index, String, UniqueConstraint
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    ForeignKey,
+    Index,
+    String,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.dialects.postgresql import INET
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -55,6 +63,8 @@ class Event(Base):
         Index(None, "customer_id", "type", "received_at"),
         Index(None, "device_id", "type", "received_at"),
         Index(None, "received_at"),
+        # Finds accounts that have only ever been paid.
+        Index(None, "payee_ref", postgresql_where=text("payee_ref IS NOT NULL")),
     )
 
     id: Mapped[UuidPk]

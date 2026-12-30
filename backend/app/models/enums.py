@@ -24,6 +24,7 @@ class RuleCategory(StrEnum):
     ACCOUNT_TAKEOVER = "account_takeover"
     PROMO_ABUSE = "promo_abuse"
     TRANSACTION_FRAUD = "transaction_fraud"
+    MULE_ACCOUNT = "mule_account"
 
 
 class CaseStatus(StrEnum):

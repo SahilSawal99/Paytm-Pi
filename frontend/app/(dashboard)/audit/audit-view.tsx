@@ -18,6 +18,7 @@ const CATEGORIES = {
   login: "Sign-ins",
   rule: "Rule changes",
   case: "Case actions",
+  account: "Account reviews",
 };
 
 export function AuditView() {

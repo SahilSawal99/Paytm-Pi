@@ -30,6 +30,7 @@ export const RULE_CATEGORIES: Record<RuleCategory, string> = {
   account_takeover: "Account takeover",
   promo_abuse: "Promo abuse",
   transaction_fraud: "Transaction fraud",
+  mule_account: "Mule account",
 };
 
 export const OPERATORS: Record<Operator, string> = {

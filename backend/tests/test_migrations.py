@@ -57,30 +57,48 @@ WHERE case_status IS NOT NULL
 """
 
 
-def test_earlier_payments_become_transfers(settings: Settings) -> None:
-    own = settings.model_copy(update={"postgres_db": "riskshield_test_backfill"})
-    recreate_database(own)
-    config = alembic_config(own)
-
-    async def run(sql: str) -> list[Any]:
-        engine = create_engine(own.database_url)
+def run(settings: Settings, sql: str) -> list[Any]:
+    async def execute() -> list[Any]:
+        engine = create_engine(settings.database_url)
         async with engine.begin() as connection:
             result = await connection.execute(text(sql))
             rows = list(result) if result.returns_rows else []
         await engine.dispose()
         return rows
 
+    return asyncio.run(execute())
+
+
+def test_earlier_payments_become_transfers(settings: Settings) -> None:
+    own = settings.model_copy(update={"postgres_db": "riskshield_test_backfill"})
+    recreate_database(own)
+    config = alembic_config(own)
+
     command.upgrade(config, "1b287ffa0acf")
-    asyncio.run(run(PAYMENTS_BEFORE_TRANSFERS))
+    run(own, PAYMENTS_BEFORE_TRANSFERS)
     command.upgrade(config, "head")
 
     received, approved = datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 1, 2, tzinfo=UTC)
-    rows = asyncio.run(
-        run("SELECT payee_ref, payer_ref, amount_paise, moved_at FROM transfers ORDER BY 1")
-    )
+    rows = run(own, "SELECT payee_ref, payer_ref, amount_paise, moved_at FROM transfers ORDER BY 1")
     assert [tuple(row) for row in rows] == [
         ("allowed", "cust_1", 500, received),
         ("approved", "cust_1", 500, approved),
         ("challenged", "cust_1", 500, received),
         ("unblocked", "cust_1", 500, approved),
+    ]
+
+
+def test_mule_rules_survive_going_back(settings: Settings) -> None:
+    own = settings.model_copy(update={"postgres_db": "riskshield_test_backfill"})
+    recreate_database(own)
+    config = alembic_config(own)
+    command.upgrade(config, "head")
+    run(
+        own,
+        "INSERT INTO rules (name, category, event_type, condition, outcome)"
+        " VALUES ('r', 'mule_account', 'payment', '{}', 'hold')",
+    )
+    command.downgrade(config, "92c58c46a9cb")
+    assert [tuple(row) for row in run(own, "SELECT name, category FROM rules")] == [
+        ("r", "transaction_fraud")
     ]

@@ -30,9 +30,9 @@ cd ../frontend
 npm ci
 ```
 
-The seed step adds one admin, one analyst, an API key, five rules and 200 made-up customers.
+The seed step adds one admin, one analyst, an API key, seven rules and 200 made-up customers.
 It is safe to run again. After getting a newer version of the code, run it again to update
-the packages and the database.
+the packages and the database, and to add any new starter rules.
 
 ## Start
 
@@ -79,7 +79,7 @@ they were attacked in an earlier run.
 | Transactions | Every event, its decision and the reasons |
 | Cases | Held and blocked payments to approve or reject, with notes |
 | Rules | Admins create, edit and turn rules on or off. Analysts can read them |
-| Audit log | Sign-ins, rule changes and case actions. Admins only |
+| Audit log | Sign-ins, rule changes, case actions and account reviews. Admins only |
 
 ## Test a rule before turning it on
 
@@ -126,6 +126,8 @@ Full API docs are at <http://127.0.0.1:8000/docs>.
 | Many accounts on one device | Promo used, 5 or more accounts in 24 hours | Block |
 | High amount | ₹50,000 or more | Challenge |
 | Too many payments | More than 10 in 10 minutes | Block |
+| Money passed on quickly | Paid by 5 or more people and ₹25,000 or more in 24 hours, 80% or more passed on, not cleared by staff | Hold |
+| Confirmed mule | Staff marked the payer or the payee as a mule | Block |
 
 If several rules match, the strongest wins: block, hold, challenge, allow. Held and
 blocked payments open a case.
@@ -139,6 +141,11 @@ what share of it they have passed on, including this payment.
 - The same ID is the same account, whether it is a `customer_id` or a `payee_id`.
 - Allowed and challenged payments count as money moved. Held and blocked ones count only
   once staff approve their case, from that moment.
+- Staff can mark an account as a mule, or clear it for 30 days, with a note. The latest review
+  counts, and every review is in the audit log. For now this is `POST /api/accounts/{id}/review`,
+  without a page.
+- The first part of the money gets through, because a hold starts only at 80%. A mule who waits
+  longer than 24 hours isn't noticed.
 - RiskShield sees only the payments sent to it, so cash and other banks are invisible.
 
 ## Good to know

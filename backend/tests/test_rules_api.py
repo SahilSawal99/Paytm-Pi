@@ -4,10 +4,10 @@ from uuid import uuid4
 import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import AuditLog, RuleVersion
+from app.models import AuditLog, Rule, RuleVersion
 from app.seed import SEED_RULES, seed_rules
 
 pytestmark = pytest.mark.usefixtures("seeded")
@@ -142,4 +142,28 @@ async def test_invalid_rules_are_rejected(admin: AsyncClient, changes: dict[str,
 
 
 async def test_seeding_again_adds_no_rules(session: AsyncSession) -> None:
-    assert await seed_rules(session) is False
+    assert not any((await seed_rules(session)).values())
+
+
+async def test_seeding_after_an_update_adds_only_the_new_rules(session: AsyncSession) -> None:
+    """As if this database was made by Version 1, and an admin then renamed a starter rule."""
+    new = {"Money passed on quickly", "Confirmed mule"}
+    for name in new:
+        rule = (await session.scalars(select(Rule).where(Rule.name == name))).one()
+        await session.execute(delete(RuleVersion).where(RuleVersion.rule_id == rule.id))
+        await session.delete(rule)
+    renamed = (await session.scalars(select(Rule).where(Rule.name == "High amount"))).one()
+    renamed.name = f"Renamed {uuid4()}"
+    await session.flush()
+
+    created = await seed_rules(session)
+    assert {name for name, added in created.items() if added} == new
+    assert not await session.scalar(select(Rule).where(Rule.name == "High amount"))
+
+
+async def test_seeding_leaves_an_admins_rule_with_the_same_name_alone(
+    session: AsyncSession,
+) -> None:
+    rule = (await session.scalars(select(Rule).where(Rule.name == "Confirmed mule"))).one()
+    await session.execute(delete(RuleVersion).where(RuleVersion.rule_id == rule.id))
+    assert (await seed_rules(session))["Confirmed mule"] is False

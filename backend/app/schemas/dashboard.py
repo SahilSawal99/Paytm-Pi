@@ -1,13 +1,14 @@
 """What the dashboard pages read and send."""
 
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import BaseModel, ConfigDict
 
 from app.models.enums import CaseStatus, EventType, Outcome
 from app.rules.fields import FieldName, Unit
+from app.schemas.common import NoteText
 
 
 class OverviewResponse(BaseModel):
@@ -97,12 +98,7 @@ class CaseDetail(BaseModel):
 class CaseNoteCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    body: Annotated[
-        str,
-        StringConstraints(
-            strip_whitespace=True, min_length=1, max_length=2000, pattern=r"^[^\x00]*$"
-        ),
-    ]
+    body: NoteText
 
 
 class AuditEntry(BaseModel):

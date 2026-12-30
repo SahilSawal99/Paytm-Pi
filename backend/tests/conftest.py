@@ -88,7 +88,7 @@ async def seeded(engine: AsyncEngine) -> None:
     """The starter rules, and an API key."""
     async with AsyncSession(engine) as session, session.begin():
         assert await seed_api_key(session, SecretStr(API_KEY))
-        assert await seed_rules(session)
+        assert all((await seed_rules(session)).values())
 
 
 @pytest.fixture

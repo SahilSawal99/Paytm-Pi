@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import APIRouter, Depends, FastAPI
 
 from app.api import (
+    accounts,
     audit_log,
     auth,
     cases,
@@ -16,12 +17,14 @@ from app.api import (
 from app.api.dependencies import check_origin
 from app.core.config import Settings, get_settings
 from app.core.database import create_engine
+from app.core.logging import hide_account_ids_in_request_log
 from app.core.redis import create_redis
 from app.rules.counters import Counters
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
+    hide_account_ids_in_request_log()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -39,7 +42,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # Everything the dashboard calls. It signs in with a cookie, so writes check the origin.
     dashboard = APIRouter(prefix="/api", dependencies=[Depends(check_origin)])
-    for page in (auth, overview, transactions, cases, rules, audit_log):
+    for page in (auth, overview, transactions, cases, accounts, rules, audit_log):
         dashboard.include_router(page.router)
 
     app.include_router(health.router)

@@ -1,6 +1,7 @@
 """What the accounts behind a payment look like: money in, money out, staff verdicts."""
 
-from datetime import timedelta
+import asyncio
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
@@ -10,7 +11,16 @@ from httpx import AsyncClient
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import AccountReview, Case, Customer, CustomerDevice, Decision, Transfer, User
+from app.models import (
+    AccountReview,
+    AuditLog,
+    Case,
+    Customer,
+    CustomerDevice,
+    Decision,
+    Transfer,
+    User,
+)
 from app.services.accounts import percent
 from tests.conftest import API_KEY
 from tests.test_dashboard_api import HELD_AMOUNT, send
@@ -209,3 +219,186 @@ async def test_other_events_have_no_account_facts(
     found = await facts(app, await send(client, account, "login", success=True))
     assert "senders_24h" not in found
     assert "confirmed_mule" not in found
+
+
+# --- The two starter rules, just below and at each limit ---
+
+RUPEE = 100
+
+
+async def answer(
+    app: FastAPI, client: AsyncClient, payer: str, payee: str, amount: int
+) -> tuple[str, list[str]]:
+    decision_id = await pay(client, payer, payee, amount)
+    async with AsyncSession(app.state.engine) as session:
+        decision = await session.get_one(Decision, decision_id)
+    return decision.outcome, [reason["rule"] for reason in decision.reasons]
+
+
+async def collect(client: AsyncClient, account: str, *amounts: int) -> None:
+    """Each amount comes from a different person."""
+    for amount in amounts:
+        await pay(client, new_account(), account, amount)
+
+
+ALLOWED: tuple[str, list[str]] = ("allow", [])
+HELD = ("hold", ["Money passed on quickly"])
+BLOCKED = ("block", ["Confirmed mule"])
+
+
+async def test_passing_on_80_percent_is_held(
+    app: FastAPI, client: AsyncClient, analyst: AsyncClient, account: str
+) -> None:
+    await collect(client, account, *[5_000 * RUPEE] * 5)
+    assert await answer(app, client, account, "payee_1", 20_000 * RUPEE - 1) == ALLOWED
+    decision_id = await pay(client, account, "payee_1", 1)
+    detail = (await analyst.get(f"/api/transactions/{decision_id}")).json()
+    assert detail["outcome"] == "hold"
+    assert detail["reasons"][0]["message"] == (
+        "Paid by 5 people in 24 hours, received ₹25,000 in 24 hours, "
+        "passed on 80% of money received in 24 hours, not cleared by staff"
+    )
+    assert detail["case"]["status"] == "open"
+
+
+@pytest.mark.parametrize(
+    "amounts",
+    [
+        [10_000 * RUPEE] * 4,  # too few people, such as a shared dinner bill
+        [5_000 * RUPEE] * 4 + [5_000 * RUPEE - 1],  # too little money
+    ],
+)
+async def test_fewer_people_or_less_money_is_allowed(
+    app: FastAPI, client: AsyncClient, account: str, amounts: list[int]
+) -> None:
+    await collect(client, account, *amounts)
+    for _ in range(2):  # new devices are held from 20,000 rupees, so stay below that
+        assert await answer(app, client, account, "payee_1", 19_000 * RUPEE) == ALLOWED
+
+
+async def test_clearing_an_account_stops_the_holds(
+    app: FastAPI, client: AsyncClient, analyst: AsyncClient, account: str
+) -> None:
+    await collect(client, account, *[4_000 * RUPEE] * 7)
+    await pay(client, account, "payee_1", 19_000 * RUPEE)
+    assert await answer(app, client, account, "payee_1", 4_000 * RUPEE) == HELD
+    await review(analyst, account, "cleared")
+    assert await answer(app, client, account, "payee_1", 4_000 * RUPEE) == ALLOWED
+
+
+async def test_payments_from_and_to_a_mule_are_blocked(
+    app: FastAPI, client: AsyncClient, analyst: AsyncClient, account: str
+) -> None:
+    sender = new_account()
+    assert await answer(app, client, sender, account, 100) == ALLOWED
+    await review(analyst, account, "mule")
+    assert await answer(app, client, sender, account, 100) == BLOCKED
+    assert await answer(app, client, account, sender, 100) == BLOCKED
+    assert await answer(app, client, sender, "payee_1", 100) == ALLOWED  # not the sender's fault
+    await review(analyst, account, "cleared")
+    assert await answer(app, client, sender, account, 100) == ALLOWED
+
+
+# --- Reviews ---
+
+
+async def review(
+    staff: AsyncClient, account: str, verdict: str, note: str = "Checked"
+) -> dict[str, Any]:
+    response = await staff.post(
+        f"/api/accounts/{account}/review", json={"verdict": verdict, "note": note}
+    )
+    assert response.status_code == 201, response.text
+    result: dict[str, Any] = response.json()
+    return result
+
+
+async def test_admins_and_analysts_can_review_and_it_is_audited(
+    app: FastAPI, client: AsyncClient, admin: AsyncClient, analyst: AsyncClient, account: str
+) -> None:
+    await pay(client, account, "payee_1")
+    marked = await review(admin, account, "mule", "  Reported by the bank.  ")
+    me = (await admin.get("/api/auth/me")).json()["email"]
+    assert marked == {
+        "account_id": account,
+        "verdict": "mule",
+        "note": "Reported by the bank.",
+        "reviewed_by": me,
+        "created_at": marked["created_at"],
+        "expires_at": None,
+    }
+    cleared = await review(analyst, account, "cleared")
+    lasts = datetime.fromisoformat(cleared["expires_at"]) - datetime.fromisoformat(
+        cleared["created_at"]
+    )
+    assert lasts == timedelta(days=30)
+
+    entries = (await admin.get("/api/audit-log?category=account")).json()["items"][:2]
+    assert [entry["action"] for entry in entries] == ["account.cleared", "account.marked_mule"]
+    assert all(entry["details"] == {"account_id": account} for entry in entries)
+    assert entries[1]["actor"] == me
+
+
+async def test_an_account_only_seen_as_a_payee_can_be_reviewed(
+    app: FastAPI, client: AsyncClient, analyst: AsyncClient, account: str
+) -> None:
+    """Even if the only payment to it was held, so no money has reached it."""
+    await pay(client, new_account(), account, HELD_AMOUNT)
+    assert await transfers(app, account) == []
+    await review(analyst, account, "mule")
+
+
+async def test_reviews_need_a_session_and_a_known_account(
+    app: FastAPI, client: AsyncClient, analyst: AsyncClient, account: str
+) -> None:
+    body = {"verdict": "mule", "note": "x"}
+    path = f"/api/accounts/{account}/review"
+    assert (await client.post(path, json=body)).status_code == 401
+    assert (await client.post(path, json=body, headers={"X-API-Key": API_KEY})).status_code == 401
+    assert (await analyst.post(path, json=body)).status_code == 404
+    async with AsyncSession(app.state.engine) as session:
+        query = select(func.count(AccountReview.id)).where(AccountReview.account_ref == account)
+        assert await session.scalar(query) == 0
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"note": " "},
+        {"note": "x" * 2001},
+        {"note": "a\x00"},
+        {"note": None},
+        {"verdict": "maybe"},
+        {"expires_at": "2030-01-01T00:00:00Z"},
+    ],
+)
+async def test_invalid_reviews_are_rejected(
+    client: AsyncClient, analyst: AsyncClient, account: str, changes: dict[str, Any]
+) -> None:
+    await pay(client, account, "payee_1")
+    body = {"verdict": "cleared", "note": "x"} | changes
+    response = await analyst.post(f"/api/accounts/{account}/review", json=body)
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize("account_id", ["a%20b", "a%00b", "x" * 101])
+async def test_invalid_account_ids_are_rejected(analyst: AsyncClient, account_id: str) -> None:
+    body = {"verdict": "mule", "note": "x"}
+    response = await analyst.post(f"/api/accounts/{account_id}/review", json=body)
+    assert response.status_code == 422
+
+
+async def test_two_reviews_at_once_are_both_kept(
+    app: FastAPI, client: AsyncClient, admin: AsyncClient, analyst: AsyncClient, account: str
+) -> None:
+    await pay(client, account, "payee_1")
+    await asyncio.gather(review(admin, account, "mule"), review(analyst, account, "cleared"))
+    async with AsyncSession(app.state.engine) as session:
+        rows = await session.scalars(
+            select(AccountReview).where(AccountReview.account_ref == account)
+        )
+        assert {row.verdict for row in rows} == {"mule", "cleared"}
+        entries = await session.scalar(
+            select(func.count(AuditLog.id)).where(AuditLog.details["account_id"].astext == account)
+        )
+    assert entries == 2
