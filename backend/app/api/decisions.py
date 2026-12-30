@@ -1,13 +1,13 @@
-import hashlib
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Security, status
 from fastapi.security import APIKeyHeader
-from sqlalchemy import bindparam, select
+from sqlalchemy import and_, bindparam, func, or_, select
 
 from app.api.dependencies import SessionDep
 from app.core.rate_limit import RateLimiter
+from app.core.security import hash_api_key
 from app.models import ApiKey
 from app.schemas.decisions import (
     CheckReport,
@@ -28,14 +28,16 @@ from app.services.transactions import TransactionNotFoundError
 
 router = APIRouter(prefix="/v1", tags=["decisions"])
 
-ACTIVE_KEY = select(ApiKey.id).where(ApiKey.key_hash == bindparam("hash"), ApiKey.is_active)
+ACTIVE_KEY = select(ApiKey.id).where(
+    ApiKey.is_active,
+    or_(
+        ApiKey.key_hash == bindparam("hash"),
+        # Replaced, with some time left to switch.
+        and_(ApiKey.old_key_hash == bindparam("hash"), ApiKey.old_key_until > func.now()),
+    ),
+)
 
 _api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
-
-
-def hash_api_key(key: str) -> str:
-    # Keys are long and random, so a fast hash is safe here, unlike for passwords.
-    return hashlib.sha256(key.encode()).hexdigest()
 
 
 async def get_api_key_id(

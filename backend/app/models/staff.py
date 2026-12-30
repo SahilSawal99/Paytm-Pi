@@ -64,3 +64,13 @@ class ApiKey(Base):
     old_key_until: Mapped[datetime | None]
     is_active: Mapped[bool] = mapped_column(server_default=true())
     created_at: Mapped[CreatedAt]
+
+    @property
+    def version(self) -> str:
+        """Another one after each new key. Says nothing about the key itself."""
+        return self.key_hash[:12]
+
+    @property
+    def old_key_works_until(self) -> datetime | None:
+        until = self.old_key_until
+        return until if self.is_active and until and until > datetime.now(UTC) else None

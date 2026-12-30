@@ -8,8 +8,8 @@ from httpx import AsyncClient
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.decisions import hash_api_key
 from app.core.rate_limit import RateLimiter
+from app.core.security import hash_api_key
 from app.models import ApiKey
 from tests.conftest import API_KEY
 from tests.test_decisions import Sender

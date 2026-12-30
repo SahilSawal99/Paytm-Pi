@@ -124,12 +124,17 @@ docker compose up --detach --wait
 
 It shows what is in the backup and what is there now, and asks before it changes anything. It also
 warns you about customers who stopped their payments since the backup, and lists them at the end.
+The staff, their passwords and the API keys stay as they are now.
 
 On a new server, start RiskShield with your saved `.env`, then fetch the copies before restoring:
 
 ```bash
 docker compose run --rm backup rclone copy elsewhere:YOUR_BUCKET /app/backups
 ```
+
+There, the staff, passwords and API keys come from the backup. Restore the newest one. If you restored
+an older one first, add `--with-staff` for the newest, or you keep the older passwords and keys.
+Check **Settings** afterwards, because anyone who was disabled after the backup can sign in again.
 
 ## How it is protected
 

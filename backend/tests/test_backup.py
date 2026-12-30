@@ -23,7 +23,7 @@ from app.core.migrations import alembic_config
 from app.core.security import hash_password
 from app.main import create_app
 from app.models import Customer, ExtraCheck, User
-from app.restore import Restored, Summary, comparison, restore
+from app.restore import Plan, Restored, comparison, restore
 from app.rules.counters import COUNTING_SINCE_KEY
 from app.seed import seed_api_key, seed_rules
 from tests.conftest import API_KEY
@@ -34,7 +34,7 @@ ADMIN = "admin@example.com"
 NOTE = 'ग्राहक said: "it\'s\tmine"\n\\. ₹500'  # characters that are easy to get wrong
 
 
-def yes(backup: Summary, now: Summary, can_pay_again: list[str]) -> bool:
+def yes(plan: Plan) -> bool:
     return True
 
 
@@ -248,16 +248,16 @@ def test_a_restored_copy_matches_the_original_and_can_be_undone(
     assert later != original
     assert later_structure != original_structure
 
-    shown: list[tuple[Summary, Summary]] = []
+    shown: list[Plan] = []
 
-    def look_and_agree(backup: Summary, now: Summary, can_pay_again: list[str]) -> bool:
-        shown.append((backup, now))
+    def look_and_agree(plan: Plan) -> bool:
+        shown.append(plan)
         return True
 
     result = restore(own, file, look_and_agree, folder=tmp_path / "saved")
     assert result
     assert result.previous
-    assert [(backup["Events"], now["Events"]) for backup, now in shown] == [(2, 3)]
+    assert [(plan.backup["Events"], plan.now["Events"]) for plan in shown] == [(2, 3)]
     # Nobody stays signed in. Otherwise a session that was signed out could come back.
     assert contents(own) == original | {"staff_sessions": []}
     assert structure(own, tmp_path) == original_structure
@@ -308,8 +308,8 @@ def test_customers_who_stopped_payments_after_the_backup_are_listed(
 
     warned: list[list[str]] = []
 
-    def look_and_agree(backup: Summary, now: Summary, can_pay_again: list[str]) -> bool:
-        warned.append(can_pay_again)
+    def look_and_agree(plan: Plan) -> bool:
+        warned.append(plan.can_pay_again)
         return True
 
     result = restore(own, file, look_and_agree, folder=tmp_path / "saved")
@@ -333,22 +333,142 @@ def test_the_warning_comes_before_the_question_and_the_list_after(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr("builtins.input", lambda question: "yes")
-    assert restore_module.ask({"Events": 1}, {"Events": 2}, [])
-    assert "WARNING" not in capsys.readouterr().out
-    assert restore_module.ask({"Events": 1}, {"Events": 2}, ["cust_a"])
+    plan = Plan({"Events": 1}, {"Events": 2}, can_pay_again=[], access_stays=True)
+    assert restore_module.ask(plan)
+    printed = capsys.readouterr().out
+    assert "WARNING" not in printed
+    assert "the API keys stay as they are now" in printed
+    assert restore_module.ask(plan._replace(can_pay_again=["cust_a"]))
     assert "WARNING: 1 customer has stopped payments now" in capsys.readouterr().out
-    assert restore_module.ask({"Events": 1}, {"Events": 2}, ["cust_a"] * 1200)
+    assert restore_module.ask(plan._replace(can_pay_again=["cust_a"] * 1200))
     assert "WARNING: 1,200 customers have stopped payments now" in capsys.readouterr().out
+    assert restore_module.ask(plan._replace(access_stays=False))
+    printed = capsys.readouterr().out
+    assert "WARNING: the backup's staff, passwords and API keys replace" in printed
+    assert "stay as they are now" not in printed
+    # Nothing there yet, so there is nothing to lose.
+    assert restore_module.ask(plan._replace(now={}, access_stays=False))
+    assert "WARNING" not in capsys.readouterr().out
 
     # Without the question too.
     monkeypatch.setattr("sys.argv", ["restore", "some.dump", "--yes"])
     for customers in ([], ["cust_a", "cust_b"]):
-        restored = Restored(previous=None, can_pay_again=customers)
-        monkeypatch.setattr(restore_module, "restore", lambda *_, result=restored: result)
+        restored = Restored(previous=None, can_pay_again=customers, access_stays=True)
+        monkeypatch.setattr(restore_module, "restore", lambda *_, result=restored, **__: result)
         restore_module.main()
         printed = capsys.readouterr().out
         assert ("WARNING" in printed) == bool(customers)
+        assert "from the backup" not in printed
     assert printed.endswith("payment-stops:\n  cust_a\n  cust_b\n")
+    restored = Restored(previous=None, can_pay_again=[], access_stays=False)
+    monkeypatch.setattr(restore_module, "restore", lambda *_, **__: restored)
+    restore_module.main()
+    assert "disabled after it was made can sign in again" in capsys.readouterr().out
+
+
+def table(settings: Settings, name: str) -> list[dict[str, Any]]:
+    async def read() -> list[dict[str, Any]]:
+        async with database(settings, settings.postgres_db) as connection:
+            rows = await connection.fetch(f'SELECT * FROM "{name}" ORDER BY id')  # noqa: S608
+            return [dict(row) for row in rows]
+
+    return asyncio.run(read())
+
+
+def test_who_can_get_in_stays_as_it_is_now(own: Settings, tmp_path: Path) -> None:
+    """Otherwise a leaked password or key would work again, and so would people who left."""
+    run(
+        own,
+        own.postgres_db,
+        "INSERT INTO users (email, password_hash, role, password_expires_at) VALUES"
+        " ('left@example.com', 'old', 'admin', NULL), ('same@example.com', 'h', 'analyst', NULL),"
+        " ('chosen@example.com', 'old', 'analyst', now()),"
+        " ('back@example.com', 'old', 'admin', NULL)",
+        "UPDATE users SET is_active = false WHERE email = 'back@example.com'",
+        "INSERT INTO api_keys (name, key_hash) VALUES"
+        " ('leaked', repeat('1', 64)), ('off', repeat('2', 64)), ('calm', repeat('3', 64))",
+    )
+    start = contents(own)
+    file = save_backup(own, folder=tmp_path / "saved")
+    run(
+        own,
+        own.postgres_db,
+        "UPDATE users SET is_active = false, role = 'analyst' WHERE email = 'left@example.com'",
+        "UPDATE users SET password_hash = 'new', password_expires_at = NULL"
+        " WHERE email = 'chosen@example.com'",
+        # The only two admins left: one was let in again, and one is new.
+        "UPDATE users SET is_active = true, password_hash = 'temporary',"
+        " password_expires_at = '2030-01-02 03:04:05.678901+05:30'"
+        " WHERE email = 'back@example.com'",
+        "INSERT INTO users (email, password_hash, role) VALUES ('new@example.com', 'h2', 'admin')",
+        "UPDATE users SET is_active = false WHERE email = 'admin@example.com'",
+        "UPDATE api_keys SET key_hash = repeat('4', 64), old_key_hash = repeat('1', 64),"
+        " old_key_until = now() + interval '1 day' WHERE name = 'leaked'",
+        "UPDATE api_keys SET is_active = false WHERE name = 'off'",
+        "INSERT INTO api_keys (name, key_hash) VALUES ('ग्राहक \"app\" \\ 1', repeat('5', 64))",
+        "UPDATE rules SET enabled = false",
+    )
+    staff, keys = table(own, "users"), table(own, "api_keys")
+    asked: list[Plan] = []
+
+    def look_and_agree(plan: Plan) -> bool:
+        asked.append(plan)
+        return True
+
+    result = restore(own, file, look_and_agree, folder=tmp_path / "saved")
+    assert result
+    assert result.access_stays
+    assert asked[0].access_stays
+    assert table(own, "users") == staff
+    assert table(own, "api_keys") == keys
+    # Everything else is as it was.
+    access = {"users", "api_keys", "staff_sessions"}
+    after = contents(own)
+    assert {name: after[name] for name in after.keys() - access} == {
+        name: start[name] for name in start.keys() - access
+    }
+
+    # Unless it is asked for.
+    result = restore(own, file, look_and_agree, folder=tmp_path / "again", with_staff=True)
+    assert result
+    assert (asked[1].access_stays, result.access_stays) == (False, False)
+    assert contents(own) == start | {"staff_sessions": []}
+
+    run(
+        own,
+        own.postgres_db,
+        "DELETE FROM users WHERE email NOT LIKE 'admin@%'",
+        "DELETE FROM api_keys WHERE name <> 'simulator'",
+        "UPDATE users SET is_active = true",
+    )
+
+
+def test_a_backup_from_another_installation_brings_its_own_staff(
+    own: Settings, backup: Path, tmp_path: Path
+) -> None:
+    """Such as on a new server, which was just set up with the passwords from an old .env."""
+    before = contents(own)
+    run(own, "postgres", f'DROP DATABASE "{own.postgres_db}" WITH (FORCE)')
+    recreate_database(own)
+    command.upgrade(alembic_config(own), "head")
+    run(
+        own,
+        own.postgres_db,
+        "INSERT INTO users (email, password_hash, role) VALUES"
+        " ('admin@example.com', 'from .env', 'admin'), ('extra@example.com', 'x', 'admin')",
+        "INSERT INTO api_keys (name, key_hash) VALUES ('simulator', repeat('a', 64)),"
+        " ('extra', repeat('b', 64))",
+    )
+    asked: list[Plan] = []
+
+    def look_and_agree(plan: Plan) -> bool:
+        asked.append(plan)
+        return True
+
+    result = restore(own, backup, look_and_agree, folder=tmp_path)
+    assert result
+    assert (asked[0].access_stays, result.access_stays) == (False, False)
+    assert contents(own) == before | {"staff_sessions": []}
 
 
 def test_payments_from_after_the_backup_are_not_counted(own: Settings, tmp_path: Path) -> None:
@@ -393,9 +513,7 @@ def test_an_older_backup_is_brought_up_to_date(own: Settings, tmp_path: Path) ->
 def test_a_lost_database_can_be_restored(own: Settings, backup: Path, tmp_path: Path) -> None:
     before = contents(own)
     run(own, "postgres", f'DROP DATABASE "{own.postgres_db}" WITH (FORCE)')
-    result = restore(
-        own, backup, lambda _, now, stopped: now == {} and stopped == [], folder=tmp_path
-    )
+    result = restore(own, backup, lambda plan: plan[1:] == ({}, [], False), folder=tmp_path)
     assert result
     assert result.previous is None
     assert contents(own) == before | {"staff_sessions": []}
@@ -453,7 +571,7 @@ def test_a_database_in_use_is_refused(own: Settings, backup: Path, tmp_path: Pat
     # Also when the API is started again just before the swap.
     with ExitStack() as stack:
 
-        def start_the_api(backup: Summary, now: Summary, can_pay_again: list[str]) -> bool:
+        def start_the_api(plan: Plan) -> bool:
             stack.enter_context(in_use(own))
             return True
 

@@ -20,6 +20,7 @@ class AuditCategory(StrEnum):
     PAYMENT = "payment"
     PASSWORD = "password"  # noqa: S105
     STAFF = "staff"
+    KEY = "key"
 
 
 @router.get("/audit-log")

@@ -11,8 +11,8 @@ from pydantic import SecretStr
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.decisions import hash_api_key
 from app.core.rate_limit import RateLimiter
+from app.core.security import hash_api_key
 from app.models import AccountReview, ApiKey, Case, Decision, PaymentReview, Transfer
 from tests.conftest import API_KEY
 from tests.test_dashboard_api import HELD_AMOUNT, held_case, send

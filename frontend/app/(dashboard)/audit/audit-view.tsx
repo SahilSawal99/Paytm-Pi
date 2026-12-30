@@ -18,6 +18,7 @@ const CATEGORIES = {
   login: "Sign-ins",
   password: "Password changes",
   staff: "Staff changes",
+  key: "API key changes",
   rule: "Rule changes",
   case: "Case actions",
   account: "Account actions",

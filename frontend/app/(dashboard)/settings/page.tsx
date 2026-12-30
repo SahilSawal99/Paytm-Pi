@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/card";
 import { getCurrentUser } from "@/lib/session";
 
+import { ApiKeys } from "./api-keys";
 import { Staff } from "./staff";
 
 export const metadata: Metadata = { title: "Settings" };
@@ -36,7 +37,12 @@ export default async function SettingsPage() {
             <PasswordForm email={user.email} />
           </CardContent>
         </Card>
-        {user.role === "admin" && <Staff ownId={user.id} />}
+        {user.role === "admin" && (
+          <>
+            <Staff ownId={user.id} />
+            <ApiKeys />
+          </>
+        )}
       </div>
     </>
   );

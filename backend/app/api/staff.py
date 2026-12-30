@@ -1,18 +1,19 @@
-from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Sequence
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Request, Response, status
+from fastapi import APIRouter, Request, Response, status
 
 from app.api.dependencies import CurrentAdmin, SessionDep, SessionId
+from app.api.refusals import ADMIN_CHANGES, Refusals, explained, keep_out_of_caches
 from app.models import User
 from app.schemas.staff import RoleUpdate, StaffCreate, StaffMember, TemporaryPassword
 from app.services import staff as service
-from app.services.auth import SessionEndedError, SignInBusyError
+from app.services.auth import SignInBusyError
 
 router = APIRouter(prefix="/staff", tags=["staff"])
 
-REFUSALS: dict[type[Exception], tuple[int, str]] = {
+REFUSALS: Refusals = {
+    **ADMIN_CHANGES,
     service.PersonNotFoundError: (404, "This person isn't on the staff."),
     service.EmailTakenError: (
         409,
@@ -24,25 +25,8 @@ REFUSALS: dict[type[Exception], tuple[int, str]] = {
         "This person is disabled. Enable them instead, which gives them a new password.",
     ),
     service.PersonEnabledError: (409, "Someone else has enabled this person already."),
-    service.NoLongerAdminError: (403, "Only an admin can do this."),
-    SessionEndedError: (401, "Please sign in."),
     SignInBusyError: (429, "Someone is signing in with this email right now. Please try again."),
 }
-
-
-@contextmanager
-def explained() -> Iterator[None]:
-    try:
-        yield
-    except tuple(REFUSALS) as error:
-        code, detail = REFUSALS[type(error)]
-        headers = {"Retry-After": "1"} if code == status.HTTP_429_TOO_MANY_REQUESTS else None
-        raise HTTPException(code, detail, headers=headers) from None
-
-
-def keep_out_of_caches(response: Response) -> None:
-    """For answers with a password in them."""
-    response.headers["Cache-Control"] = "no-store"
 
 
 @router.get("", response_model=list[StaffMember])
@@ -60,7 +44,7 @@ async def add_person(
     session: SessionDep,
 ) -> TemporaryPassword:
     keep_out_of_caches(response)
-    with explained():
+    with explained(REFUSALS):
         return await service.add_person(session, request, session_id, body.email, body.role)
 
 
@@ -73,7 +57,7 @@ async def change_role(
     session_id: SessionId,
     session: SessionDep,
 ) -> User:
-    with explained():
+    with explained(REFUSALS):
         return await service.change_role(session, request, session_id, person_id, body.role)
 
 
@@ -88,7 +72,7 @@ async def reset_password(
 ) -> TemporaryPassword:
     """A temporary one replaces theirs, and they are signed out everywhere."""
     keep_out_of_caches(response)
-    with explained():
+    with explained(REFUSALS):
         return await service.reset_password(session, request, session_id, person_id)
 
 
@@ -100,7 +84,7 @@ async def disable(
     session_id: SessionId,
     session: SessionDep,
 ) -> User:
-    with explained():
+    with explained(REFUSALS):
         return await service.disable(session, request, session_id, person_id)
 
 
@@ -114,5 +98,5 @@ async def enable(
     session: SessionDep,
 ) -> TemporaryPassword:
     keep_out_of_caches(response)
-    with explained():
+    with explained(REFUSALS):
         return await service.enable(session, request, session_id, person_id)

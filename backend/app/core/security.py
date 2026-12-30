@@ -1,5 +1,6 @@
-"""Password hashing and session tokens."""
+"""Hashing of passwords and API keys, and session tokens."""
 
+import hashlib
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -30,6 +31,11 @@ async def verify_password(password: str, password_hash: str | None) -> bool:
 
     matches = await to_thread.run_sync(check, limiter=_hash_limiter)
     return matches and password_hash is not None
+
+
+def hash_api_key(key: str) -> str:
+    # Keys are long and random, so a fast hash is safe here, unlike for passwords.
+    return hashlib.sha256(key.encode()).hexdigest()
 
 
 def create_session_token(session_id: UUID, secret: str, expires_at: datetime) -> str:

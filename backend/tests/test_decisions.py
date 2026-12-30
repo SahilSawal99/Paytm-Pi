@@ -11,8 +11,8 @@ from pydantic import SecretStr
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.decisions import hash_api_key
 from app.core.config import Settings
+from app.core.security import hash_api_key
 from app.main import create_app
 from app.models import ApiKey, Case, Customer, CustomerDevice, Decision, Event, Rule
 from app.rules.counters import COUNTING_SINCE_KEY

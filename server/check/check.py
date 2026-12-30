@@ -248,6 +248,24 @@ async def check_sign_in(client: httpx.AsyncClient, server: Server, report: Repor
     report("a command gives someone a temporary password", works, answer.text)
 
 
+async def check_api_keys(client: httpx.AsyncClient, report: Report) -> None:
+    """With a key of its own. The admin is signed in."""
+
+    async def works(key: str) -> bool:
+        headers = {"X-API-Key": key, "Idempotency-Key": uuid4().hex}
+        answer = await client.post("/v1/decisions", headers=headers, json=decision("cust_key"))
+        return answer.status_code == 200
+
+    added = await client.post("/api/api-keys", headers=ORIGIN, json={"name": "check"})
+    old = added.json().get("key", "none")
+    report("an admin can add an API key, which works at once", await works(old), added.text)
+    [key] = [k for k in (await client.get("/api/api-keys")).json() if k["name"] == "check"]
+    body = {"version": key["version"], "old_key_stops": "now"}
+    answer = await client.post(f"/api/api-keys/{key['id']}/replace", headers=ORIGIN, json=body)
+    new = answer.json().get("key", "none")
+    report("a replaced key is refused at once", not await works(old) and await works(new))
+
+
 async def check_decisions(client: httpx.AsyncClient, server: Server, report: Report) -> None:
     simulator = load_simulator()
     rng = random.Random(5)  # noqa: S311
@@ -395,6 +413,8 @@ def check_backups(server: Server, report: Report) -> None:
         time.sleep(0.5)
     report("the backup job says it is healthy", health["backup"] == "healthy", health)
 
+    server.sql("UPDATE users SET is_active = false WHERE role = 'analyst'")
+    server.sql("UPDATE api_keys SET is_active = false WHERE name = 'check'")
     server.sql("DELETE FROM transfers; DELETE FROM case_notes; DELETE FROM cases")
     server.sql("DELETE FROM payment_reviews; DELETE FROM payment_stops; DELETE FROM extra_checks")
     server.sql("DELETE FROM decisions; DELETE FROM events")
@@ -412,6 +432,11 @@ def check_backups(server: Server, report: Report) -> None:
     after = server.sql(contents)
     works = before == after
     report("lost events, verdicts, stops and check results are back", works, (before, after))
+    off = server.sql(
+        "SELECT (SELECT string_agg(role, ',') FROM users WHERE NOT is_active),"
+        " (SELECT string_agg(name, ',') FROM api_keys WHERE NOT is_active)"
+    )
+    report("people and keys that were switched off stay off", off == "analyst|check", off)
     server.compose("up", "--detach", "--wait", "--no-build")
 
 
@@ -462,6 +487,7 @@ async def run_checks(server: Server, report: Report) -> None:
     ) as client:
         await check_front_door(client, server, report)
         await check_sign_in(client, server, report)
+        await check_api_keys(client, report)
         await check_decisions(client, server, report)
         await check_floods(client, server, report)
         check_backups(server, report)

@@ -1,4 +1,4 @@
-import { accountPath, formatPaise } from "@/lib/format";
+import { accountPath, formatDateTime, formatPaise } from "@/lib/format";
 import type { AuditEntry } from "@/lib/types";
 
 const CHANGED: Record<string, string> = {
@@ -55,6 +55,22 @@ export function describeEntry({
     case "staff.enabled":
       return {
         text: `Enabled ${details.email} as an ${details.role}, with a temporary password`,
+      };
+    case "key.added":
+      return { text: `Added API key “${details.name}”` };
+    case "key.replaced":
+      return {
+        text: `Replaced API key “${details.name}”. The old one ${
+          details.old_key_works_until
+            ? `works until ${formatDateTime(String(details.old_key_works_until))}`
+            : "stopped at once"
+        }`,
+      };
+    case "key.disabled":
+      return { text: `Switched off API key “${details.name}”` };
+    case "key.enabled":
+      return {
+        text: `Switched on API key “${details.name}” again, with a new key`,
       };
     case "rule.created":
       return { text: `Created rule “${details.name}”`, ...rule };

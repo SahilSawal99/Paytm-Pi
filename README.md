@@ -355,8 +355,13 @@ You see what is in the backup and what is there now, and nothing changes until y
 The data from before is then saved as a backup too, so you can go back. A backup from an older
 version of RiskShield is brought up to date.
 
-- Restoring undoes everything since the backup, including staff who were disabled, rules that
-  were changed and accounts that were marked. Check those afterwards.
+- Restoring undoes everything since the backup, including rules that were changed and accounts that
+  were marked. Check those afterwards.
+- Who can get in stays as it is now: the staff, their roles and passwords, and the API keys. So
+  nobody who was disabled, and no key that leaked, works again. The audit log is the one from the
+  backup, so it doesn't show what changed since.
+- With `--with-staff`, those come from the backup too. It always works that way when the database is
+  gone or was set up again, so check **Settings** afterwards.
 - Customers who stopped their payments since the backup can pay again. You are warned before you
   agree, and get a list of them afterwards, so you can stop their payments again. Customers whose
   payments were allowed again since the backup are stopped again, and aren't listed.
@@ -385,6 +390,13 @@ version of RiskShield is brought up to date.
   shows who gave it, and every sign-in.
 - People are disabled and never deleted, and their email can't be changed. So the audit log keeps
   saying who did what.
+- Under **Settings**, admins also add, replace and switch off API keys, and see when each last sent
+  an event. RiskShield shows a new key once and stores only a hash of it. Its name can't be changed.
+- A new key takes over from the old one, so it can report on earlier payments. When you replace a
+  key, choose whether the old one stops at once, because it may have leaked, or after 24 hours, so
+  there is time to switch. You can't see which of the two a payment was sent with.
+- Switching off a key also refuses customers who want to stop their payments through that system. If
+  you switch it on again, it gets a new key.
 - If nobody can sign in as an admin any more, run this in `backend`. It gives that person a
   temporary password: `uv run python -m app.reset_password EMAIL`
 - A session lasts 8 hours. Signing out ends it on the server too, so a copied cookie stops
@@ -395,7 +407,8 @@ version of RiskShield is brought up to date.
   Reports, check results and payment stops each have a separate limit of the same size. So reports
   never get a payment refused, and nothing else gets a check result or a stop refused.
 - Changing a `SEED_` password or key in `.env` doesn't change one that already exists. Nor does
-  changing your password under Settings change `.env`.
+  Settings change `.env`: if you replace the key named `simulator`, put the new one there as
+  `SEED_API_KEY`, or the simulator is refused.
 - Counts such as "payments in 10 minutes" come from Redis. PostgreSQL takes over while
   Redis is down, and until Redis has a full window of data again.
 - <http://127.0.0.1:8000/health> returns `ok`, `degraded` (Redis is down, decisions still

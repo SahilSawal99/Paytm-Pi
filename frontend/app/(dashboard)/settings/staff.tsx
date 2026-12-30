@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { CircleCheck, UserPlus, UserX } from "lucide-react";
 import { useId, useState } from "react";
 
+import { AskButton } from "@/components/ask-button";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { DateTime } from "@/components/date-time";
 import { FilterSelect } from "@/components/filter-select";
@@ -28,7 +29,7 @@ import type { Role, StaffMember, TemporaryPassword } from "@/lib/types";
 import { useApi } from "@/lib/use-api";
 
 const WHAT_ROLES_DO =
-  "Analysts work on cases, accounts and payments. Admins can also change rules and staff, and read the audit log.";
+  "Analysts work on cases, accounts and payments. Admins can also change rules, staff and API keys, and read the audit log.";
 
 type Change = (
   path: string,
@@ -226,61 +227,51 @@ function Actions({
   refresh: () => void;
 }) {
   const other = role === "admin" ? "analyst" : "admin";
-
-  /** A button that asks first. */
-  const ask = (
-    text: string,
-    dialog: {
-      title: string;
-      description: string;
-      onConfirm: () => Promise<void>;
-    },
-  ) => (
-    <ConfirmDialog
-      key={text}
-      trigger={
-        <Button variant="outline" size="sm" aria-label={`${text}: ${email}`}>
-          {text}
-        </Button>
-      }
-      confirmLabel={text}
-      // If it was refused, another admin was probably first. Not sooner, because this row may then
-      // lose the button, and with it the dialog that explains why.
-      onCancel={refresh}
-      {...dialog}
-    />
-  );
+  // If something was refused, another admin was probably first. The list is refreshed only once the
+  // dialog is closed, because this row may then lose the button, and with it the dialog.
+  const row = { about: email, onCancel: refresh };
 
   return (
     <div className="flex gap-2">
-      {ask(`Make ${ROLES[other].toLowerCase()}`, {
-        title: `Make ${email} an ${other}?`,
-        description:
+      <AskButton
+        {...row}
+        text={`Make ${ROLES[other].toLowerCase()}`}
+        title={`Make ${email} an ${other}?`}
+        description={
           other === "admin"
-            ? "They can then change rules and staff, including you, and read the audit log. It counts at once."
-            : "They can no longer change rules and staff, or read the audit log. It counts at once.",
-        onConfirm: () =>
-          change(`/${id}/role`, { method: "PATCH", body: { role: other } }),
-      })}
-      {is_active &&
-        ask("Reset password", {
-          title: `Reset the password of ${email}?`,
-          description:
-            "Their password stops working and they are signed out everywhere. You get a temporary password to give them.",
-          onConfirm: () => change(`/${id}/password`),
-        })}
-      {is_active
-        ? ask("Disable", {
-            title: `Disable ${email}?`,
-            description:
-              "They are signed out everywhere and can't sign in any more. Everything they did stays on record, and you can enable them again.",
-            onConfirm: () => change(`/${id}/disable`),
-          })
-        : ask("Enable", {
-            title: `Enable ${email} again?`,
-            description: `They can sign in again as an ${role}. Their old password stays invalid. You get a temporary one to give them.`,
-            onConfirm: () => change(`/${id}/enable`),
-          })}
+            ? "They can then change rules, API keys and staff, including you, and read the audit log. It counts at once."
+            : "They can no longer change rules, API keys and staff, or read the audit log. It counts at once."
+        }
+        onConfirm={() =>
+          change(`/${id}/role`, { method: "PATCH", body: { role: other } })
+        }
+      />
+      {is_active ? (
+        <>
+          <AskButton
+            {...row}
+            text="Reset password"
+            title={`Reset the password of ${email}?`}
+            description="Their password stops working and they are signed out everywhere. You get a temporary password to give them."
+            onConfirm={() => change(`/${id}/password`)}
+          />
+          <AskButton
+            {...row}
+            text="Disable"
+            title={`Disable ${email}?`}
+            description="They are signed out everywhere and can't sign in any more. Everything they did stays on record, and you can enable them again."
+            onConfirm={() => change(`/${id}/disable`)}
+          />
+        </>
+      ) : (
+        <AskButton
+          {...row}
+          text="Enable"
+          title={`Enable ${email} again?`}
+          description={`They can sign in again as an ${role}. Their old password stays invalid. You get a temporary one to give them.`}
+          onConfirm={() => change(`/${id}/enable`)}
+        />
+      )}
     </div>
   );
 }

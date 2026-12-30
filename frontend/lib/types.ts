@@ -38,6 +38,24 @@ export type TemporaryPassword = {
   expires_at: string;
 };
 
+export type ApiKey = {
+  id: string;
+  name: string;
+  is_active: boolean;
+  /** Another one after each new key. */
+  version: string;
+  /** Null unless the key from before still works. */
+  old_key_works_until: string | null;
+  created_at: string;
+};
+
+/** The API shows it this once. Only its hash is stored. */
+export type NewApiKey = {
+  name: string;
+  key: string;
+  old_key_works_until: string | null;
+};
+
 export type Page<T> = {
   items: T[];
   total: number;

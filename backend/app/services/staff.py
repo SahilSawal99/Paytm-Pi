@@ -7,25 +7,16 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import Request
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import User
 from app.models.enums import Role
 from app.schemas.staff import TemporaryPassword
 from app.services import audit
-from app.services.auth import (
-    STAFF_ADDED,
-    STAFF_ENABLED,
-    SessionEndedError,
-    end_sessions,
-    find_signed_in,
-    lock_email,
-)
+from app.services.admins import begin_change
+from app.services.auth import STAFF_ADDED, STAFF_ENABLED, end_sessions
 from app.services.passwords import give_temporary_password, set_temporary_password
-
-# Different from the locks on emails, which are made with 0.
-STAFF_LOCK = select(func.pg_advisory_xact_lock(func.hashtextextended("staff", 1)))
 
 
 class PersonNotFoundError(Exception):
@@ -38,10 +29,6 @@ class EmailTakenError(Exception):
 
 class OwnAccountError(Exception):
     """So there is always an admin left, and nobody locks themselves out."""
-
-
-class NoLongerAdminError(Exception):
-    pass
 
 
 class PersonDisabledError(Exception):
@@ -60,7 +47,7 @@ async def list_staff(session: AsyncSession) -> Sequence[User]:
 async def add_person(
     session: AsyncSession, request: Request, session_id: UUID, email: str, role: Role
 ) -> TemporaryPassword:
-    admin = await _begin(session, session_id, email)
+    admin = await begin_change(session, session_id, email)
     if await session.scalar(select(User.id).where(User.email == email)):
         raise EmailTakenError
     person = User(email=email, role=role)
@@ -124,23 +111,6 @@ async def enable(
     return given
 
 
-async def _begin(session: AsyncSession, session_id: UUID, email: str) -> User:
-    """Returns the admin, after waiting for whatever else is changing the staff.
-
-    Two admins could otherwise disable each other at the same moment, which leaves nobody.
-    """
-    # Audit entries carry the time their transaction started. A new one puts them in order.
-    await session.rollback()
-    await lock_email(session, email)  # first, because it may roll back
-    await session.execute(STAFF_LOCK)
-    admin = await find_signed_in(session, session_id)
-    if admin is None:
-        raise SessionEndedError
-    if admin.role != Role.ADMIN:
-        raise NoLongerAdminError
-    return admin
-
-
 async def _begin_with(
     session: AsyncSession, session_id: UUID, person_id: UUID
 ) -> tuple[User, User]:
@@ -148,7 +118,7 @@ async def _begin_with(
     email = await session.scalar(select(User.email).where(User.id == person_id))
     if email is None:
         raise PersonNotFoundError
-    admin = await _begin(session, session_id, email)
+    admin = await begin_change(session, session_id, email)
     if admin.id == person_id:
         raise OwnAccountError
     return admin, await session.get_one(User, person_id)

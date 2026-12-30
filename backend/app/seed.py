@@ -15,10 +15,9 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.decisions import hash_api_key
 from app.core.config import SeedSettings, get_settings
 from app.core.database import create_engine
-from app.core.security import hash_password
+from app.core.security import hash_api_key, hash_password
 from app.models import (
     ApiKey,
     Customer,
