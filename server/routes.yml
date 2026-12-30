@@ -17,6 +17,11 @@ http:
       rule: "{{ $site }} && Path(`/v1/payment-stops`)"
       middlewares: [payment-stops-limit, small-requests]
       service: api
+    # Also counted separately, because a customer is waiting for their payment.
+    check-results:
+      rule: "{{ $site }} && Path(`/v1/check-results`)"
+      middlewares: [check-results-limit, small-requests]
+      service: api
     decisions:
       rule: "{{ $site }} && PathPrefix(`/v1/`)"
       middlewares: [decisions-limit, small-requests]
@@ -44,6 +49,10 @@ http:
         average: {{ mul 2 (env "DECISIONS_PER_SECOND" | int) }}
         burst: {{ mul 2 (env "DECISIONS_PER_SECOND" | int) }}
     payment-stops-limit:
+      rateLimit:
+        average: {{ mul 2 (env "DECISIONS_PER_SECOND" | int) }}
+        burst: {{ mul 2 (env "DECISIONS_PER_SECOND" | int) }}
+    check-results-limit:
       rateLimit:
         average: {{ mul 2 (env "DECISIONS_PER_SECOND" | int) }}
         burst: {{ mul 2 (env "DECISIONS_PER_SECOND" | int) }}

@@ -10,6 +10,8 @@ from app.api.dependencies import SessionDep
 from app.core.rate_limit import RateLimiter
 from app.models import ApiKey
 from app.schemas.decisions import (
+    CheckReport,
+    CheckReportResponse,
     DecisionRequest,
     DecisionResponse,
     PaymentReport,
@@ -19,6 +21,7 @@ from app.schemas.decisions import (
     Reason,
 )
 from app.services.decisions import IdempotencyConflictError, decide
+from app.services.extra_checks import NoExtraCheckError, OtherResultError, report_check
 from app.services.payment_reviews import NotAPaymentError, report_payment
 from app.services.payment_stops import stop_for_client
 from app.services.transactions import TransactionNotFoundError
@@ -59,6 +62,7 @@ def _check_rate(limiter: RateLimiter, api_key_id: UUID) -> None:
 
 
 TOO_MANY = {"description": "Too many requests. Wait for the seconds in Retry-After"}
+NOT_FOUND = {"description": "No decision with this ID was made for this API key"}
 
 
 @router.post(
@@ -91,11 +95,51 @@ async def create_decision(
 
 
 @router.post(
-    "/reports",
+    "/check-results",
     responses={
-        404: {"description": "No decision with this ID was made for this API key"},
+        404: NOT_FOUND,
+        409: {"description": "The check already ended with another result"},
         429: TOO_MANY,
     },
+)
+async def create_check_result(
+    body: CheckReport, request: Request, session: SessionDep, api_key_id: ApiKeyId
+) -> CheckReportResponse:
+    """Say how the extra check ended for a payment that was challenged. Do this first, and send the
+    money only if `go_ahead` is true.
+
+    It is false if the check wasn't passed, or if the customer has stopped their payments since.
+    Sending the same result again gives the same answer, so it is safe to retry. The result can't
+    be changed. If the customer tries again, ask for a new decision.
+    """
+    _check_rate(request.app.state.check_limiter, api_key_id)
+    try:
+        check = await report_check(session, api_key_id, body.decision_id, body.result)
+    except TransactionNotFoundError:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "No decision with this ID was made for this API key."
+        ) from None
+    except NoExtraCheckError:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "Only a payment that was challenged can have a check result.",
+        ) from None
+    except OtherResultError:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "This check already ended with another result. Ask for a new decision to try again.",
+        ) from None
+    return CheckReportResponse(
+        decision_id=check.decision_id,
+        result=check.result,
+        go_ahead=check.went_ahead,
+        reported_at=check.created_at,
+    )
+
+
+@router.post(
+    "/reports",
+    responses={404: NOT_FOUND, 429: TOO_MANY},
 )
 async def create_report(
     body: PaymentReport, request: Request, session: SessionDep, api_key_id: ApiKeyId

@@ -20,6 +20,12 @@ class Outcome(StrEnum):
     BLOCK = "block"
 
 
+class CheckResult(StrEnum):
+    PASSED = "passed"
+    FAILED = "failed"
+    NO_ANSWER = "no_answer"
+
+
 class RuleCategory(StrEnum):
     ACCOUNT_TAKEOVER = "account_takeover"
     PROMO_ABUSE = "promo_abuse"

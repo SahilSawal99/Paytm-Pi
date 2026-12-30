@@ -115,6 +115,39 @@ def test_payments_without_a_decision_time_survive_going_back(settings: Settings)
     assert {tuple(row) for row in times} == {("allow", 0), ("challenge", 1), ("block", 1)}
 
 
+def test_going_back_counts_every_extra_check_as_passed(settings: Settings) -> None:
+    """As versions before check results did."""
+    own = settings.model_copy(update={"postgres_db": "riskshield_test_backfill"})
+    recreate_database(own)
+    config = alembic_config(own)
+    command.upgrade(config, "head")
+    # One failed and one passed. Nobody has said how the third ended. The last one pays cust_1.
+    names = ["failed", "passed", "unknown", "cust_1"]
+    payments = PAYMENTS_BEFORE_TRANSFERS
+    start, end = payments.index("VALUES ('allowed'"), payments.index("\n), saved AS")
+    rows = ", ".join(f"('{name}', 'challenge', NULL)" for name in names)
+    run(own, payments[:start] + f"VALUES {rows}" + payments[end:])
+    run(
+        own,
+        "INSERT INTO extra_checks (decision_id, result, went_ahead)"
+        " SELECT d.id, CASE payee_ref WHEN 'passed' THEN 'passed' ELSE 'failed' END,"
+        " payee_ref = 'passed' FROM decisions d JOIN events e ON e.id = event_id"
+        " WHERE payee_ref <> 'unknown'",
+    )
+    run(
+        own,
+        "INSERT INTO transfers SELECT d.id, 'cust_1', payee_ref, amount_paise, received_at"
+        " FROM decisions d JOIN events e ON e.id = event_id"
+        " WHERE payee_ref IN ('passed', 'unknown')",
+    )
+    command.downgrade(config, "b81f6d0c92e5")
+    moved = run(own, "SELECT payer_ref, payee_ref, amount_paise, moved_at FROM transfers")
+    at = datetime(2026, 1, 1, tzinfo=UTC)
+    assert sorted(tuple(row) for row in moved) == [
+        ("cust_1", name, 500, at) for name in ("failed", "passed", "unknown")
+    ]
+
+
 def test_mule_rules_survive_going_back(settings: Settings) -> None:
     own = settings.model_copy(update={"postgres_db": "riskshield_test_backfill"})
     recreate_database(own)

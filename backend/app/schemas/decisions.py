@@ -14,7 +14,7 @@ from pydantic import (
     StringConstraints,
 )
 
-from app.models.enums import EventType, Outcome, PaymentVerdict
+from app.models.enums import CheckResult, EventType, Outcome, PaymentVerdict
 
 EARLIEST = datetime(2020, 1, 1, tzinfo=UTC)
 CLOCK_TOLERANCE = timedelta(minutes=5)
@@ -75,6 +75,20 @@ class DecisionResponse(BaseModel):
     decision_id: UUID
     outcome: Outcome
     reasons: list[Reason]
+
+
+class CheckReport(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision_id: UUID
+    result: CheckResult
+
+
+class CheckReportResponse(BaseModel):
+    decision_id: UUID
+    result: CheckResult
+    go_ahead: bool
+    reported_at: datetime
 
 
 class PaymentStopRequest(BaseModel):

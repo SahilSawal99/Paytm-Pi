@@ -17,6 +17,7 @@ from app.models import (
     Decision,
     Device,
     Event,
+    ExtraCheck,
     PaymentReview,
     PaymentStop,
     Transfer,
@@ -123,6 +124,24 @@ async def make_decision(session: AsyncSession) -> Decision:
     session.add(decision)
     await session.flush()
     return decision
+
+
+@pytest.mark.parametrize(
+    ("changes", "constraint"),
+    [
+        ({"result": "failed"}, "ck_extra_checks_went_ahead"),
+        ({"result": "no_answer"}, "ck_extra_checks_went_ahead"),
+        ({"result": "maybe", "went_ahead": False}, "ck_extra_checks_result"),
+    ],
+)
+async def test_only_a_passed_check_can_go_ahead(
+    session: AsyncSession, changes: dict[str, Any], constraint: str
+) -> None:
+    decision = await make_decision(session)
+    values = {"result": "passed", "went_ahead": True, **changes}
+    session.add(ExtraCheck(decision_id=decision.id, **values))
+    with pytest.raises(IntegrityError, match=constraint):
+        await session.flush()
 
 
 async def test_only_made_up_history_has_no_decision_time(session: AsyncSession) -> None:

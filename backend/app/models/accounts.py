@@ -11,6 +11,8 @@ from app.models.enums import AccountVerdict
 class Transfer(Base):
     """Money that moved: a payment that was allowed, challenged, or approved after a hold.
 
+    A challenged one is removed again if its extra check ends without the payment going ahead.
+
     Accounts are known by the client's own IDs. The same ID is the same account, whether it
     pays or is paid, and an account can be paid without ever having been a customer here.
     """

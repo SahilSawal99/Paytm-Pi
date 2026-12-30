@@ -21,7 +21,8 @@ from app.services.usual_payments import (
 WINDOW = timedelta(hours=24)
 CLEARED_FOR = timedelta(days=30)
 
-# A challenge is counted as passed, because clients don't report how it ended.
+# A challenge counts until the client says it didn't end well. See extra_checks.py. Otherwise, a
+# client that never says how checks end would hide money from the rules.
 MONEY_MOVES = {Outcome.ALLOW, Outcome.CHALLENGE}
 
 

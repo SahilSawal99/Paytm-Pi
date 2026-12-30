@@ -21,7 +21,7 @@ from app.core.config import Settings
 from app.core.migrations import alembic_config
 from app.core.security import hash_password
 from app.main import create_app
-from app.models import User
+from app.models import ExtraCheck, User
 from app.restore import Restored, Summary, comparison, restore
 from app.rules.counters import COUNTING_SINCE_KEY
 from app.seed import seed_api_key, seed_rules
@@ -179,6 +179,11 @@ async def use_every_table(settings: Settings) -> None:
                 json={"customer_id": "cust_stopped"},
             )
             assert reported.status_code == stopped.status_code == 200
+        # Added directly, because a payment from a device this new is held instead of challenged.
+        async with AsyncSession(app.state.engine) as session, session.begin():
+            session.add(
+                ExtraCheck(decision_id=allowed["decision_id"], result="passed", went_ahead=True)
+            )
 
 
 @pytest.fixture(scope="module")
@@ -368,8 +373,9 @@ def test_an_older_backup_is_brought_up_to_date(own: Settings, tmp_path: Path) ->
     command.downgrade(alembic_config(own), "5d0e7c3b81f2")
     old = save_backup(own, folder=tmp_path / "old")
     assert restore(own, old, yes, folder=tmp_path / "saved")
-    # That version had no payment reviews or stops, so there are none to bring back.
-    gone: dict[str, list[str]] = {"staff_sessions": [], "payment_reviews": [], "payment_stops": []}
+    # That version had none of these, so there are none to bring back.
+    newer = ("extra_checks", "payment_reviews", "payment_stops")
+    gone: dict[str, list[str]] = {table: [] for table in ("staff_sessions", *newer)}
     assert contents(own) == before | gone
     assert structure(own, tmp_path) == before_structure
     assert restore(own, file, yes, folder=tmp_path / "end")

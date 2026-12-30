@@ -1,7 +1,7 @@
 from app.models.accounts import AccountReview, PaymentStop, Transfer
 from app.models.audit import AuditLog
 from app.models.base import Base
-from app.models.decisions import Case, CaseNote, Decision, PaymentReview
+from app.models.decisions import Case, CaseNote, Decision, ExtraCheck, PaymentReview
 from app.models.events import Customer, CustomerDevice, Device, Event
 from app.models.rules import Rule, RuleVersion
 from app.models.staff import ApiKey, StaffSession, User
@@ -18,6 +18,7 @@ __all__ = [
     "Decision",
     "Device",
     "Event",
+    "ExtraCheck",
     "PaymentReview",
     "PaymentStop",
     "Rule",

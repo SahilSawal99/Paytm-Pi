@@ -7,7 +7,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, CreatedAt, UuidPk, one_of
-from app.models.enums import CaseStatus, Outcome, PaymentVerdict, ReviewSource
+from app.models.enums import CaseStatus, CheckResult, Outcome, PaymentVerdict, ReviewSource
 
 
 class Decision(Base):
@@ -29,6 +29,23 @@ class Decision(Base):
     # Empty for made-up history, which RiskShield never decided on. Such a decision has no facts.
     latency_ms: Mapped[float | None]
     created_at: Mapped[CreatedAt]
+
+
+class ExtraCheck(Base):
+    """How the extra check of a challenged payment ended, once the client has said so."""
+
+    __tablename__ = "extra_checks"
+    __table_args__ = (
+        CheckConstraint(one_of("result", CheckResult), name="result"),
+        CheckConstraint("result = 'passed' OR NOT went_ahead", name="went_ahead"),
+    )
+
+    decision_id: Mapped[UUID] = mapped_column(ForeignKey("decisions.id"), primary_key=True)
+    result: Mapped[str] = mapped_column(String(20))
+    # No if the customer stopped their payments during the check, even if it was passed.
+    went_ahead: Mapped[bool]
+    # Not now(), for the same reason as in PaymentStop.
+    created_at: Mapped[datetime] = mapped_column(server_default=text("clock_timestamp()"))
 
 
 class Case(Base):

@@ -287,9 +287,17 @@ async def flood(
     return Counter(await asyncio.gather(*(one() for _ in range(times))))
 
 
-async def stop_payments_until(done: asyncio.Task[Any], key: dict[str, str]) -> Counter[int]:
-    """On a connection of its own, or each request would wait behind the flood's."""
-    answers: Counter[int] = Counter()
+async def urgent_requests_until(
+    done: asyncio.Task[Any], key: dict[str, str]
+) -> tuple[Counter[int], Counter[int]]:
+    """Stops and check results, while others flood the API.
+
+    On a connection of its own, or each request would wait behind the flood's.
+    """
+    stops: Counter[int] = Counter()
+    checks: Counter[int] = Counter()
+    # No payment has this ID, and only the API itself can say so.
+    result = {"decision_id": str(uuid4()), "result": "passed"}
     async with httpx.AsyncClient(
         base_url=SITE, verify=trust_only_the_test_authority(), timeout=30
     ) as client:
@@ -297,9 +305,11 @@ async def stop_payments_until(done: asyncio.Task[Any], key: dict[str, str]) -> C
             stop = await client.post(
                 "/v1/payment-stops", headers=key, json={"customer_id": "cust_stop"}
             )
-            answers[stop.status_code] += 1
+            stops[stop.status_code] += 1
+            check = await client.post("/v1/check-results", headers=key, json=result)
+            checks[check.status_code] += 1
             await asyncio.sleep(0.03)
-    return answers
+    return stops, checks
 
 
 async def check_floods(client: httpx.AsyncClient, server: Server, report: Report) -> None:
@@ -312,7 +322,7 @@ async def check_floods(client: httpx.AsyncClient, server: Server, report: Report
     flooding = asyncio.create_task(
         flood(client, 1500, "/v1/decisions", {"X-API-Key": "wrong"}, decision("c"))
     )
-    stops = await stop_payments_until(flooding, key)
+    stops, checks = await urgent_requests_until(flooding, key)
     found = await flooding
     # 200 at once and 200 a second, with a little room for timing.
     most = 200 * (time.monotonic() - started + 1) * 1.1
@@ -320,6 +330,8 @@ async def check_floods(client: httpx.AsyncClient, server: Server, report: Report
     report("a flood with a wrong key is held to the limit", expected, (found, most))
     works = stops.keys() == {200} and stops[200] >= 10
     report("a customer's payments can be stopped during the flood", works, stops)
+    works = checks.keys() == {404} and checks[404] >= 10
+    report("results of extra checks get through during the flood", works, checks)
 
     wrong = {"email": "nobody@example.com", "password": "guess"}
     found = await flood(client, 60, "/api/auth/login", ORIGIN, wrong)
