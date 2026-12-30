@@ -72,6 +72,24 @@ class PaymentReviewResponse(BaseModel):
     created_at: datetime
 
 
+class UsualPayments(BaseModel):
+    """What was usual for the customer when a payment came in.
+
+    Knows what has been marked as fraud since, so it can differ from what the rules saw.
+    """
+
+    # In the 90 days before it, without the last 24 hours. Counted up to 1,000.
+    payments: int
+    # Of those, leaving out fraud. Empty if there is nothing to compare with.
+    largest_paise: int | None
+    # This payment's amount, compared with that one.
+    times_largest: float | None
+    # To the same payee, at any time before it.
+    payee_payments: int
+    payee_fraud: int
+    payee_first_paid_at: datetime | None
+
+
 class TransactionDetail(TransactionSummary):
     payee_id: str | None
     promo_code: str | None
@@ -82,6 +100,8 @@ class TransactionDetail(TransactionSummary):
     latency_ms: float
     reasons: list[DetailedReason]
     facts: list[Fact]
+    # Only for payments.
+    usual: UsualPayments | None
     case: CaseLink | None
     # Newest first. The first one is the verdict that counts.
     reviews: list[PaymentReviewResponse]

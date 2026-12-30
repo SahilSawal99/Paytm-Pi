@@ -165,7 +165,7 @@ test("the rule for unusual amounts is explained, and can be edited", async ({
   const rule = page.getByRole("row", { name: /Unusual amount to a new payee/ });
   await expect(rule).toContainText("Payee is new to this customer: Yes");
   await expect(rule).toContainText("at least ₹10,000");
-  await expect(rule).toContainText("in 90 days: at least 2 times");
+  await expect(rule).toContainText("compared with largest payment: at least 2 times");
 
   await rule.getByRole("link").click();
   const third = page.getByRole("group", { name: "Condition 3" });

@@ -3,7 +3,7 @@
 from enum import StrEnum
 from typing import Any
 
-from sqlalchemy import ColumnElement, String, case, false, func, literal, select
+from sqlalchemy import ColumnElement, ScalarSelect, String, case, false, func, literal, select
 from sqlalchemy.dialects.postgresql import distinct_on
 
 from app.models import Decision, PaymentReview
@@ -24,16 +24,19 @@ LATEST_VERDICTS = (
 )
 
 
-def marked_as_fraud(decision_id: Any) -> ColumnElement[bool]:
-    """By the latest verdict. For a few payments, this is faster than joining LATEST_VERDICTS."""
-    latest = (
+def latest_verdict(decision_id: Any) -> ScalarSelect[str]:
+    """Looked up payment by payment. For a few, that is faster than joining LATEST_VERDICTS."""
+    return (
         select(PaymentReview.verdict)
         .where(PaymentReview.decision_id == decision_id)
         .order_by(PaymentReview.id.desc())
         .limit(1)
         .scalar_subquery()
     )
-    return func.coalesce(latest == PaymentVerdict.FRAUD, false())
+
+
+def marked_as_fraud(decision_id: Any) -> ColumnElement[bool]:
+    return func.coalesce(latest_verdict(decision_id) == PaymentVerdict.FRAUD, false())
 
 
 class Truth(StrEnum):

@@ -7,8 +7,9 @@ would make the next one look usual. That is the only way in which a verdict affe
 
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
-from sqlalchemy import ColumnElement, ScalarSelect, Subquery, exists, func, or_, select
+from sqlalchemy import ColumnElement, ScalarSelect, Select, Subquery, exists, func, or_, select
 from sqlalchemy.orm import aliased
 
 from app.models import Case, Transfer
@@ -57,13 +58,8 @@ def sent_to_new_payees(payer: Any, day_ago: Any) -> ScalarSelect[Any]:
     )
 
 
-def usual_payments(payer: Any, history_start: Any, day_ago: Any) -> Subquery:
-    """How many there are, and the largest one, which is empty if there are none.
-
-    Marking fraud must only make later payments look more unusual, never less. So the number
-    includes fraud, and if all of them were fraud, the largest of those counts.
-    """
-    earlier = (
+def earlier_payments(payer: Any, history_start: Any, day_ago: Any) -> Select[UUID, int]:
+    return (
         select(Transfer.decision_id, Transfer.amount_paise)
         .where(
             Transfer.payer_ref == payer,
@@ -72,8 +68,16 @@ def usual_payments(payer: Any, history_start: Any, day_ago: Any) -> Subquery:
         )
         .order_by(Transfer.moved_at.desc())
         .limit(MOST_COMPARED)
-        .cte("earlier")
     )
+
+
+def usual_payments(payer: Any, history_start: Any, day_ago: Any) -> Subquery:
+    """How many there are, and the largest one, which is empty if there are none.
+
+    Marking fraud must only make later payments look more unusual, never less. So the number
+    includes fraud, and if all of them were fraud, the largest of those counts.
+    """
+    earlier = earlier_payments(payer, history_start, day_ago).cte("earlier")
     # The offset changes nothing, but makes PostgreSQL sort before it looks up verdicts. It then
     # stops at the first payment that isn't fraud, instead of looking up every one.
     by_amount = select(earlier).order_by(earlier.c.amount_paise.desc()).offset(0).subquery()

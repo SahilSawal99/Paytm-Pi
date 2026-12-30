@@ -3,7 +3,7 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Case, Customer, Decision, Device, Event, PaymentReview, User
+from app.models import Case, Customer, Decision, Device, Event, PaymentReview, Transfer, User
 from app.models.enums import EventType, Outcome, PaymentVerdict
 from app.rules.fields import RULE_FIELDS
 from app.schemas.common import Page, PageParams, TimeRange
@@ -14,8 +14,11 @@ from app.schemas.dashboard import (
     PaymentReviewResponse,
     TransactionDetail,
     TransactionSummary,
+    UsualPayments,
 )
-from app.services.verdicts import LATEST_VERDICTS
+from app.services.accounts import WINDOW, times
+from app.services.usual_payments import HISTORY, earlier_payments
+from app.services.verdicts import LATEST_VERDICTS, latest_verdict, marked_as_fraud
 
 
 class TransactionNotFoundError(Exception):
@@ -32,16 +35,15 @@ async def list_transactions(
     customer: str | None,
     time_range: TimeRange,
 ) -> Page[TransactionSummary]:
-    # Looked up row by row, so the first pages need only a few lookups.
-    latest_verdict = (
-        select(PaymentReview.verdict)
-        .where(PaymentReview.decision_id == Decision.id)
-        .order_by(PaymentReview.id.desc())
-        .limit(1)
-        .scalar_subquery()
-    )
     query = (
-        select(Decision, Event, Customer.external_ref, Device.external_ref, latest_verdict)
+        select(
+            Decision,
+            Event,
+            Customer.external_ref,
+            Device.external_ref,
+            # Looked up row by row, so the first pages need only a few lookups.
+            latest_verdict(Decision.id),
+        )
         .join(Event, Event.id == Decision.event_id)
         .join(Customer, Customer.id == Event.customer_id)
         .join(Device, Device.id == Event.device_id)
@@ -137,7 +139,46 @@ async def get_transaction(session: AsyncSession, decision_id: UUID) -> Transacti
             for name, field in RULE_FIELDS.items()
             if name in decision.facts
         ],
+        usual=await _usual_payments(session, event, customer_ref),
         case=CaseLink(id=case.id, status=case.status) if case else None,
         verdict=reviews[0].verdict if reviews else None,
         reviews=reviews,
+    )
+
+
+async def _usual_payments(
+    session: AsyncSession, event: Event, payer_ref: str
+) -> UsualPayments | None:
+    if event.amount_paise is None:
+        return None
+    came_in = event.received_at
+    earlier = earlier_payments(payer_ref, came_in - HISTORY, came_in - WINDOW).subquery()
+    payments, largest = (
+        await session.execute(
+            select(
+                func.count(),
+                func.max(earlier.c.amount_paise).filter(~marked_as_fraud(earlier.c.decision_id)),
+            ).select_from(earlier)
+        )
+    ).one()
+    to_payee, fraud, first_paid_at = (
+        await session.execute(
+            select(
+                func.count(),
+                func.count().filter(marked_as_fraud(Transfer.decision_id)),
+                func.min(Transfer.moved_at),
+            ).where(
+                Transfer.payer_ref == payer_ref,
+                Transfer.payee_ref == event.payee_ref,
+                Transfer.moved_at < came_in,
+            )
+        )
+    ).one()
+    return UsualPayments(
+        payments=payments,
+        largest_paise=largest,
+        times_largest=times(event.amount_paise, largest) if largest else None,
+        payee_payments=to_payee,
+        payee_fraud=fraud,
+        payee_first_paid_at=first_paid_at,
     )

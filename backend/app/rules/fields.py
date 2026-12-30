@@ -124,13 +124,13 @@ RULE_FIELDS: dict[FieldName, RuleField] = {
         event_types=PAYMENTS_ONLY,
     ),
     FieldName.SENT_TO_NEW_PAYEES_24H_PAISE: RuleField(
-        label="Money this customer sent to new payees in the last 24 hours",
+        label="Sent to new payees in the last 24 hours",
         unit="paise",
         describe=lambda value: f"{format_rupees(int(value))} sent to new payees in 24 hours",
         event_types=PAYMENTS_ONLY,
     ),
     FieldName.TIMES_LARGEST_PAYMENT_90D: RuleField(
-        label="Money sent to new payees, compared with the customer's largest payment in 90 days",
+        label="Sent to new payees, compared with largest payment",
         unit="times",
         describe=lambda value: (
             f"{f'{value:,.1f}'.removesuffix('.0')} times the customer's largest payment in 90 days"

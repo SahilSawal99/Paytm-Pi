@@ -91,7 +91,7 @@ export function CaseView({ id }: { id: string }) {
                 </Button>
               }
               title="Approve this payment?"
-              description="This records the payment as genuine and closes the case. You can't undo it. The result stays in RiskShield and isn't sent to the payment system."
+              description="This records the payment as genuine and closes the case, and the payee no longer counts as new to this customer. You can't undo it. The result stays in RiskShield and isn't sent to the payment system."
               confirmLabel="Approve payment"
               onConfirm={() => resolve("approve")}
             />

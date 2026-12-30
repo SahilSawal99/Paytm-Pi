@@ -90,7 +90,7 @@ attacked in the earlier run or their payments from both runs add up to too many.
 | --- | --- |
 | Overview | Total events, approval rate, blocked amount, open cases |
 | Transactions | Every event, its decision and the reasons. Mark a payment as fraud or genuine |
-| Cases | Held and blocked payments to approve or reject, with notes |
+| Cases | Held and blocked payments to approve or reject, with notes and what is usual for the customer |
 | Accounts | Money in and out of each account, who it came from and went to, mule reviews, and stopping a customer's payments |
 | Rules | Admins create, edit and turn rules on or off. Analysts can read them |
 | Results | Fraud stopped and missed, genuine payments stopped, how each rule did, decision time |
@@ -233,6 +233,10 @@ payment in the past 90 days.
 - Payments marked as fraud don't count as usual. So once a theft is reported, it doesn't make the
   next one look normal. If they are marked as genuine later, they count again.
 - Only the latest 1,000 payments are compared, to keep decisions fast for businesses.
+
+A payment's page and its case show what was usual when it came in: how often the customer had paid
+this payee, their largest payment, how this one compares, and how many payments they made. Payments
+marked as fraud since then are taken into account, so this can differ from what the rules saw.
 
 ## Money through an account
 

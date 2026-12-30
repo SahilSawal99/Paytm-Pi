@@ -3,6 +3,7 @@ import Link from "next/link";
 import { OutcomeBadge, VerdictBadge } from "@/components/badges";
 import { DateTime } from "@/components/date-time";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { UsualPayments } from "@/components/usual-payments";
 import { accountPath, formatPaise, formatValue } from "@/lib/format";
 import { EVENT_TYPES } from "@/lib/labels";
 import type { TransactionDetail } from "@/lib/types";
@@ -53,6 +54,13 @@ export function TransactionDetails({
           )}
         </CardContent>
       </Card>
+
+      {transaction.usual && (
+        <UsualPayments
+          usual={transaction.usual}
+          ownAccount={transaction.payee_id === transaction.customer_id}
+        />
+      )}
 
       {transaction.type === "payment" && <Verdicts transaction={transaction} />}
 

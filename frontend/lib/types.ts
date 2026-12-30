@@ -91,6 +91,18 @@ export type TransactionDetail = TransactionSummary & {
     message: string;
   }[];
   facts: { name: string; label: string; unit: Unit; value: number }[];
+  /** What was usual for the customer when the payment came in. Null for other events. */
+  usual: {
+    /** Counted up to 1,000. */
+    payments: number;
+    /** Null when there is nothing to compare with. */
+    largest_paise: number | null;
+    times_largest: number | null;
+    /** To the same payee, before this one. */
+    payee_payments: number;
+    payee_fraud: number;
+    payee_first_paid_at: string | null;
+  } | null;
   case: { id: string; status: CaseStatus } | null;
   /** Newest first. */
   reviews: {

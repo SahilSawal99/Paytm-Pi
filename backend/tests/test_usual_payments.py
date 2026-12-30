@@ -1,7 +1,7 @@
 """Holding payments that are unusual for the customer."""
 
 import asyncio
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import Case, Decision, Transfer
 from app.services.accounts import times
 from tests.test_accounts import new_account, pay
+from tests.test_dashboard_api import send as send_event
 from tests.test_payment_reviews import mark, report
 
 pytestmark = pytest.mark.usefixtures("seeded")
@@ -250,6 +251,74 @@ async def test_a_genuine_verdict_does_not_vouch_for_a_new_payee(
     assert (await report(client, first, "genuine")).status_code == 200
     assert (await mark(analyst, first, "genuine")).status_code == 201
     assert await usual_facts(app, await pay(client, customer, "stranger", 500)) == (1, 1_500, 0, 0)
+
+
+async def shown(staff: AsyncClient, decision_id: str) -> dict[str, Any]:
+    """What the payment's page and its case say is usual, without when the payee was first paid."""
+    detail = (await staff.get(f"/api/transactions/{decision_id}")).json()
+    if detail["case"]:
+        case = (await staff.get(f"/api/cases/{detail['case']['id']}")).json()
+        assert case["transaction"]["usual"] == detail["usual"]
+    usual: dict[str, Any] = detail["usual"]
+    assert (usual.pop("payee_first_paid_at") is None) == (usual["payee_payments"] == 0)
+    return usual
+
+
+async def test_staff_see_what_is_usual_for_the_customer(
+    app: FastAPI, client: AsyncClient, analyst: AsyncClient
+) -> None:
+    customer = await customer_who_paid(app, client, *USUAL)
+    held = await pay(client, customer, "stranger", 15_000 * RUPEE)
+    before = {
+        "payments": 5,
+        "largest_paise": 4_000 * RUPEE,
+        "times_largest": 3.7,
+        "payee_payments": 0,
+        "payee_fraud": 0,
+    }
+    assert await shown(analyst, held) == before
+
+    rent = await pay(client, customer, LANDLORD, 2_000 * RUPEE)
+    known = {**before, "times_largest": 0.5, "payee_payments": 5}
+    assert await shown(analyst, rent) == known
+    first_paid = (await analyst.get(f"/api/transactions/{rent}")).json()["usual"][
+        "payee_first_paid_at"
+    ]
+    days = (datetime.now(UTC) - datetime.fromisoformat(first_paid)).days
+    assert days == 30
+
+    # What happens afterwards doesn't change what was usual at the time.
+    case = (await analyst.get(f"/api/transactions/{held}")).json()["case"]
+    assert (await analyst.post(f"/api/cases/{case['id']}/approve")).status_code == 200
+    again = await pay(client, customer, "stranger", 15_000 * RUPEE)
+    assert await shown(analyst, held) == before
+    assert await shown(analyst, again) == {**before, "payee_payments": 1}
+
+
+async def test_staff_see_what_was_marked_as_fraud_since(
+    app: FastAPI, client: AsyncClient, analyst: AsyncClient
+) -> None:
+    customer = new_account()
+    earlier = []
+    for rupees in (5_000, 1_000):
+        earlier.append(await pay(client, customer, "thief", rupees * RUPEE))
+        await move_back(app, earlier[-1], days=2)
+    payment = await pay(client, customer, "thief", 3_000 * RUPEE)
+    expected = {"payments": 2, "payee_payments": 2}
+    for largest, compared, fraud in [(5_000, 0.6, 0), (1_000, 3, 1), (None, None, 2)]:
+        assert await shown(analyst, payment) == {
+            **expected,
+            "largest_paise": largest and largest * RUPEE,
+            "times_largest": compared,
+            "payee_fraud": fraud,
+        }
+        if earlier:
+            assert (await report(client, earlier.pop(0), "fraud")).status_code == 200
+
+
+async def test_only_payments_show_what_is_usual(client: AsyncClient, analyst: AsyncClient) -> None:
+    login = await send_event(client, new_account(), type="login", success=True)
+    assert (await analyst.get(f"/api/transactions/{login}")).json()["usual"] is None
 
 
 async def test_payments_sent_at_once_cannot_slip_past(app: FastAPI, client: AsyncClient) -> None:
