@@ -6,14 +6,17 @@
 
     uv run simulator/run.py                   about 40 seconds of traffic
     uv run simulator/run.py --normal 1000 --attacks 20 --rate 25
+    uv run simulator/run.py --no-reports      leave it to you to say what was fraud
 
-Everything goes through the real POST /v1/decisions, so what you see is what the rules do.
+Everything goes through the real POST /v1/decisions, so what you see is what the rules do. At the
+end it says which payments were fraud with POST /v1/reports, as victims do in real life.
 """
 
 import argparse
 import asyncio
 import os
 import random
+import re
 import sys
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -46,7 +49,9 @@ class Story:
     attack: str | None = None
     # Ordinary activity that looks a little like an attack.
     lookalike: str | None = None
+    # One for each event that was sent.
     outcomes: list[str] = field(default_factory=list)
+    decision_ids: list[str] = field(default_factory=list)
 
     @property
     def caught(self) -> bool:
@@ -238,11 +243,11 @@ class SimulatorError(Exception):
 
 
 async def send(client: httpx.AsyncClient, api_key: str, event: Event) -> dict[str, Any]:
-    request = client.build_request(
-        "POST",
+    return await post(
+        client,
         "/v1/decisions",
-        headers={"X-API-Key": api_key, "Idempotency-Key": str(uuid4())},
-        json={
+        {"X-API-Key": api_key, "Idempotency-Key": str(uuid4())},
+        {
             "type": event.type,
             "customer_id": event.customer,
             "device_id": event.device,
@@ -250,6 +255,12 @@ async def send(client: httpx.AsyncClient, api_key: str, event: Event) -> dict[st
             **event.fields,
         },
     )
+
+
+async def post(
+    client: httpx.AsyncClient, path: str, headers: dict[str, str], body: dict[str, Any]
+) -> dict[str, Any]:
+    request = client.build_request("POST", path, headers=headers, json=body)
     try:
         response = await client.send(request)
         while response.status_code == 429:  # over the rate limit
@@ -278,6 +289,7 @@ async def simulate(
     for story, event in shuffled(rng, stories):
         result = await send(client, api_key, event)
         story.outcomes.append(result["outcome"])
+        story.decision_ids.append(result["decision_id"])
         show(describe(event, result))
         if rate:
             await asyncio.sleep(1 / rate)
@@ -285,10 +297,17 @@ async def simulate(
 
 
 def describe(event: Event, result: dict[str, Any]) -> str:
-    rupees = f"₹{event.fields['amount_paise'] / 100:,.2f}" if event.type == "payment" else ""
+    amount = rupees(event.fields["amount_paise"]) if event.type == "payment" else ""
     reasons = ", ".join(reason["rule"] for reason in result["reasons"])
-    line = f"{result['outcome']:<10}{event.type:<9}{event.customer:<17}{rupees:>13}  {reasons}"
+    line = f"{result['outcome']:<10}{event.type:<9}{event.customer:<17}{amount:>13}  {reasons}"
     return line.rstrip()
+
+
+def rupees(paise: int) -> str:
+    """Written as on the dashboard, such as ₹1,00,000 or ₹99.50."""
+    whole, rest = divmod(paise, 100)
+    grouped = re.sub(r"(\d)(?=(\d\d)+\d$)", r"\1,", str(whole))
+    return f"₹{grouped}.{rest:02}" if rest else f"₹{grouped}"
 
 
 def summary(stories: list[Story]) -> str:
@@ -308,6 +327,86 @@ def summary(stories: list[Story]) -> str:
     return "\n".join(lines)
 
 
+# --- Saying what was fraud, and what the Results page should make of it ---
+
+STOPPED = {"hold", "block"}
+
+
+@dataclass
+class Payment:
+    decision_id: str
+    amount_paise: int
+    outcome: str
+    # Known here because the simulator made it up. RiskShield has to be told.
+    fraud: bool
+
+
+def payments(stories: list[Story]) -> list[Payment]:
+    """Every payment that was sent."""
+    return [
+        Payment(decision_id, event.fields["amount_paise"], outcome, story.attack is not None)
+        for story in stories
+        # A run that was stopped early has more events than answers.
+        for event, outcome, decision_id in zip(
+            story.events, story.outcomes, story.decision_ids, strict=False
+        )
+        if event.type == "payment"
+    ]
+
+
+async def report(client: httpx.AsyncClient, api_key: str, stories: list[Story]) -> None:
+    """Report fraud, and genuine payments that were stopped by mistake.
+
+    Nobody reports a genuine payment that went through, so neither does this.
+    """
+    for paid in payments(stories):
+        if paid.fraud or paid.outcome in STOPPED:
+            verdict = "fraud" if paid.fraud else "genuine"
+            body = {"decision_id": paid.decision_id, "verdict": verdict}
+            await post(client, "/v1/reports", {"X-API-Key": api_key}, body)
+
+
+def expected(stories: list[Story]) -> dict[str, list[Payment]]:
+    """What a run that was reported adds to each line of the Results page."""
+    sent = payments(stories)
+    fraud = [paid for paid in sent if paid.fraud]
+    genuine = [paid for paid in sent if not paid.fraud]
+    return {
+        "Stopped": [paid for paid in fraud if paid.outcome in STOPPED],
+        "Allowed": [paid for paid in fraud if paid.outcome == "allow"],
+        "Given an extra check": [paid for paid in fraud if paid.outcome == "challenge"],
+        "All fraud": fraud,
+        "Genuine payments": genuine,
+        "Genuine payments stopped": [paid for paid in genuine if paid.outcome in STOPPED],
+    }
+
+
+def expected_text(stories: list[Story]) -> str:
+    lines = expected(stories)
+
+    def amount(name: str) -> int:
+        return sum(paid.amount_paise for paid in lines[name])
+
+    text = ["", f"{'This run adds to Results':<26}{'Payments':>10}{'Amount':>16}"]
+    text += [f"{name:<26}{len(lines[name]):>10}{rupees(amount(name)):>16}" for name in lines]
+    if not lines["All fraud"]:
+        return "\n".join(text)
+    by_count = len(lines["Stopped"]) / len(lines["All fraud"])
+    by_amount = amount("Stopped") / amount("All fraud")
+    text += [
+        "",
+        f"Fraud stopped in this run: {by_count:.1%} of payments, {by_amount:.1%} of the money.",
+        "That's lower than the attacks caught above. Rapid payments and mule rings get several",
+        "payments through before a rule stops them, and an extra check doesn't count as stopped.",
+        "Promo farms make no payments, so they aren't in Results.",
+    ]
+    return "\n".join(text)
+
+
+NOT_REPORTED = """
+The fraud in this run wasn't reported, so Results counts what got through as genuine."""
+
+
 def read_api_key() -> str:
     if key := os.environ.get("SEED_API_KEY"):
         return key
@@ -322,13 +421,18 @@ def read_api_key() -> str:
 async def run(args: argparse.Namespace) -> None:
     rng = random.Random(args.seed)  # noqa: S311  # made-up traffic, not a secret
     stories = plan(rng, args.normal, args.attacks)
+    api_key, reported = read_api_key(), False
     async with httpx.AsyncClient(base_url=args.url, timeout=10) as client:
         try:
-            await simulate(client, read_api_key(), stories, rng, rate=args.rate)
+            await simulate(client, api_key, stories, rng, rate=args.rate)
+            if args.reports:
+                await report(client, api_key, stories)
+                reported = True
         finally:
             # Also after Ctrl+C, for the stories that got far enough.
             if any(story.outcomes for story in stories):
                 print(summary(stories))
+                print(expected_text(stories) if reported else NOT_REPORTED)
 
 
 def whole_number(low: int, high: int) -> Callable[[str], int]:
@@ -353,6 +457,12 @@ def main() -> None:
         "--rate", type=whole_number(1, 1000), default=10, help="events per second, at most"
     )
     parser.add_argument("--seed", type=int, help="repeat the same mix of events")
+    parser.add_argument(
+        "--no-reports",
+        dest="reports",
+        action="store_false",
+        help="don't say which payments were fraud, so you can judge them yourself",
+    )
     parser.add_argument("--url", default="http://127.0.0.1:8000")
     try:
         asyncio.run(run(parser.parse_args()))

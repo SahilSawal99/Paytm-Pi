@@ -1,7 +1,8 @@
 # RiskShield
 
 A fraud decision platform. Send it a payment, login, signup or promo event and it answers
-allow, challenge, hold or block, with reasons. Staff review stopped payments on a dashboard.
+allow, challenge, hold or block, with reasons. Staff review stopped payments on a dashboard,
+which also measures how much fraud was stopped and how much got through.
 
 This is a learning project. All data is made up: never put real customer data in it.
 
@@ -68,8 +69,15 @@ Now open <http://localhost:3000>. After a restart of your computer, run
    many attacks were caught and how much ordinary activity was stopped by mistake. The
    attacks include mule rings. The ordinary activity includes busy shops and shared dinner
    bills, which look a little like mules and should not be stopped.
-3. Open **Cases**, choose a held payment, add a note, then approve or reject it.
-4. Sign in as the admin to edit **Rules** and read the **Audit log**.
+3. Open **Results**. At the end of its run, the simulator reports which payments were fraud, as
+   victims do in real life, and prints what that adds to this page. If the page was empty
+   before, its figures are the same.
+4. Choose **Allowed** under "What happened to fraud" to see the fraud that got through.
+5. Open **Cases**, choose a held payment, add a note, then approve or reject it.
+6. Sign in as the admin to edit **Rules** and read the **Audit log**.
+
+To judge the payments yourself, add `--no-reports`. Results then counts fraud that got through as
+genuine until you mark it.
 
 For more traffic: `uv run simulator/run.py --normal 1000 --attacks 20 --rate 25`. If you run
 it again within half an hour, some ordinary customers may be stopped, because they were
@@ -78,17 +86,18 @@ attacked in the earlier run or their payments from both runs add up to too many.
 | Page | What it's for |
 | --- | --- |
 | Overview | Total events, approval rate, blocked amount, open cases |
-| Transactions | Every event, its decision and the reasons |
+| Transactions | Every event, its decision and the reasons. Mark a payment as fraud or genuine |
 | Cases | Held and blocked payments to approve or reject, with notes |
 | Accounts | Money in and out of each account, who it came from and went to, and mule reviews |
 | Rules | Admins create, edit and turn rules on or off. Analysts can read them |
-| Audit log | Sign-ins, rule changes, case actions and account reviews. Admins only |
+| Results | Fraud stopped and missed, genuine payments stopped, how each rule did, decision time |
+| Audit log | Sign-ins, rule changes, case actions, account reviews and verdicts. Admins only |
 
 ## Test a rule before turning it on
 
 Open a rule, or start a new one, and choose **Run test**. RiskShield replays the rule on past
 events and shows how many would match, which decisions would change, how many cases that adds,
-and how staff judged the matching payments they have reviewed. Nothing live changes.
+and how much fraud and how many genuine payments it would have stopped. Nothing live changes.
 
 To watch a rule on new traffic first, save it switched off and test it again later. Every
 decision stores the facts the rules saw, so the result is what the rule would have decided.
@@ -119,6 +128,41 @@ get HTTP 409.
 
 `type` can also be `login` (with `success`), `signup` or `promo` (with `promo_code`).
 Full API docs are at <http://127.0.0.1:8000/docs>.
+
+## Say how a payment turned out
+
+A payment's verdict is fraud or genuine. It can come from three places, even days later:
+
+- **The client**, by sending the `decision_id` it got with the decision. An API key can report only
+  its own payments. Sending the same report again changes nothing.
+
+  ```bash
+  curl -s http://127.0.0.1:8000/v1/reports \
+    -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
+    -d '{"decision_id": "THE-DECISION-ID", "verdict": "fraud"}'
+  ```
+
+- **Staff**, with a note, on the payment's page.
+- **A case**: rejecting it says fraud, and approving it says genuine. While a payment's case is
+  open, staff decide it there.
+
+The latest verdict counts, and earlier ones are kept. Verdicts only measure RiskShield. They
+don't close a case, mark an account or change a decision.
+
+**Results** and rule tests judge payments like this:
+
+| Payment | Counts as |
+| --- | --- |
+| Has a verdict | What the verdict says |
+| No verdict, allowed or challenged | Genuine, because nobody reports a payment that was fine |
+| No verdict, held or blocked | Not judged yet, and left out of the percentages |
+
+- Fraud counts as stopped if it was held or blocked and staff didn't approve it. A challenge
+  doesn't count as stopped, because clients don't report how it ended.
+- Fraud that nobody reports counts as genuine, so the figures look better than the truth. Recent
+  days look better too, until the reports come in.
+- Money that a mule passes on is counted each time it moves.
+- Only payments have verdicts, so the promo rule has no figures.
 
 ## Starter rules
 
@@ -156,8 +200,8 @@ what share of it they have passed on, including this payment.
 
 ## Back up and restore
 
-A backup is one file with everything in the database: events, decisions, cases, rules, staff,
-reviews and the audit log. You can make one while the app is running:
+A backup is one file with everything in the database: events, decisions, verdicts, cases, rules,
+staff, account reviews and the audit log. You can make one while the app is running:
 
 ```bash
 cd backend
@@ -196,6 +240,7 @@ version of RiskShield is brought up to date.
 - Each API key can ask for 100 decisions at once, then 100 per second. Over that, the answer is
   HTTP 429, with the seconds to wait in `Retry-After`. Nothing is saved, so send the same
   request again. Change the limit with `DECISIONS_PER_SECOND` in `.env`, then restart the API.
+  Reports have a separate limit of the same size, so they never get a payment refused.
 - Changing a `SEED_` password or key in `.env` doesn't change one that already exists.
 - Counts such as "payments in 10 minutes" come from Redis. PostgreSQL takes over while
   Redis is down, and until Redis has a full window of data again.

@@ -6,6 +6,7 @@ import re
 import sys
 from pathlib import Path
 from types import ModuleType
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -100,3 +101,96 @@ async def test_problems_are_explained(simulator: ModuleType, client: AsyncClient
     async with httpx.AsyncClient(base_url="http://127.0.0.1:1") as nowhere:
         with pytest.raises(simulator.SimulatorError, match="Is it running"):
             await simulator.send(nowhere, API_KEY, event)
+
+
+# --- What it says about the Results page ---
+
+# Its lines, and the figures in the API that they are about.
+FIGURES = {
+    "Stopped": "fraud_stopped",
+    "Allowed": "fraud_allowed",
+    "Given an extra check": "fraud_challenged",
+    "Genuine payments": "genuine",
+    "Genuine payments stopped": "genuine_stopped",
+}
+
+
+@pytest.mark.usefixtures("seeded", "demo_customers")
+async def test_the_results_page_shows_what_the_simulator_expects(
+    simulator: ModuleType, app: FastAPI, client: AsyncClient, analyst: AsyncClient
+) -> None:
+    """The truth is known here, so this checks the Results page from end to end."""
+
+    async def results() -> dict[str, tuple[int, int]]:
+        body = (await analyst.get("/api/results?range=all")).json()
+        names = (*FIGURES.values(), "fraud_approved", "waiting")
+        return {name: (body[name]["payments"], body[name]["amount_paise"]) for name in names}
+
+    await app.state.redis.set(COUNTING_SINCE_KEY, 0)
+    rng = random.Random(23)  # noqa: S311
+    stories = simulator.plan(rng, normal=100, attacks=12)
+    # Honest customers who are certain to be stopped by mistake.
+    busy, big = (f"cust_{uuid4()}" for _ in range(2))
+    stories += [
+        simulator.Story([simulator.payment(busy, f"dev_{busy}", 10) for _ in range(12)]),
+        simulator.Story([simulator.payment(big, f"dev_{big}", 25_000.50)]),
+    ]
+    before = await results()
+    await simulator.simulate(client, API_KEY, stories, rng, show=lambda _: None)
+    unreported = await results()
+    await simulator.report(client, API_KEY, stories)
+    after = await results()
+
+    expected = simulator.expected(stories)
+    added = {
+        name: tuple(new - old for new, old in zip(after[name], before[name], strict=True))
+        for name in after
+    }
+    assert added == {
+        **{
+            figure: (len(expected[line]), sum(paid.amount_paise for paid in expected[line]))
+            for line, figure in FIGURES.items()
+        },
+        "fraud_approved": (0, 0),
+        "waiting": (0, 0),
+    }
+    # The comparison was about something in every line.
+    assert all(expected.values())
+    # Without the reports, all of the fraud that got through passed for genuine.
+    went_through = [p for p in simulator.payments(stories) if p.outcome not in simulator.STOPPED]
+    assert unreported["genuine"][0] - before["genuine"][0] == len(went_through)
+    assert unreported["fraud_allowed"] == before["fraud_allowed"]
+
+    text = simulator.expected_text(stories)
+    for name, paid in expected.items():
+        amount = simulator.rupees(sum(payment.amount_paise for payment in paid))
+        assert re.search(rf"\n{name} +{len(paid)} +{re.escape(amount)}\n", text)
+    # Reporting again, as after a lost answer, changes nothing.
+    await simulator.report(client, API_KEY, stories)
+    assert await results() == after
+
+
+@pytest.mark.parametrize(
+    ("paise", "text"),
+    [
+        (100, "₹1"),
+        (99_950, "₹999.50"),
+        (100_005, "₹1,000.05"),
+        (1_000_000, "₹10,000"),
+        (10_000_000, "₹1,00,000"),
+        (1_234_567_800, "₹1,23,45,678"),
+    ],
+)
+def test_rupees_are_written_as_on_the_dashboard(
+    simulator: ModuleType, paise: int, text: str
+) -> None:
+    assert simulator.rupees(paise) == text
+
+
+def test_a_run_that_was_stopped_early_counts_only_what_was_sent(simulator: ModuleType) -> None:
+    sent = [simulator.payment("a", "b", 10) for _ in range(3)]
+    story = simulator.Story(sent, attack="Rapid payments", outcomes=["allow"], decision_ids=["1"])
+    assert len(simulator.expected([story])["All fraud"]) == 1
+    # Without any fraud there is no share to give.
+    assert "All fraud                          0" in simulator.expected_text([])
+    assert "in this run:" not in simulator.expected_text([])

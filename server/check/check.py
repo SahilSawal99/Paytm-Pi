@@ -250,6 +250,17 @@ async def check_decisions(client: httpx.AsyncClient, server: Server, report: Rep
     stopped = sum(story.disturbed for story in ordinary)
     report("the simulator's attacks are all caught", caught == len(attacks), caught)
     report("ordinary activity isn't stopped", stopped == 0, stopped)
+
+    await simulator.report(client, key, stories)
+    expected = simulator.expected(stories)
+    results = (await client.get("/api/results")).json()
+    right = {"fraud_stopped": "Stopped", "fraud_allowed": "Allowed", "genuine": "Genuine payments"}
+    found = {
+        figure: (results[figure]["payments"], len(expected[line])) for figure, line in right.items()
+    }
+    matches = all(shown == true for shown, true in found.values())
+    report("the Results page matches what the simulator knows", matches, found)
+
     timing = server.sql(
         "SELECT round(percentile_cont(0.5) WITHIN GROUP (ORDER BY latency_ms)::numeric, 1),"
         " round(percentile_cont(0.99) WITHIN GROUP (ORDER BY latency_ms)::numeric, 1)"
@@ -296,7 +307,10 @@ async def check_floods(client: httpx.AsyncClient, server: Server, report: Report
 
 def check_backups(server: Server, report: Report) -> None:
     here, there = server.folder / "backups", server.folder / "storage" / "riskshield"
-    before = server.sql("SELECT count(*), max(received_at) FROM events")
+    contents = (
+        "SELECT count(*), max(received_at), (SELECT count(*) FROM payment_reviews) FROM events"
+    )
+    before = server.sql(contents)
     server.compose("exec", "-T", "backup", "python", "-m", "app.backup")
     newest = max(here.glob("*.dump"))
     # It looks for files to copy when it starts, and then once a day.
@@ -317,7 +331,7 @@ def check_backups(server: Server, report: Report) -> None:
     report("the backup job says it is healthy", health["backup"] == "healthy", health)
 
     server.sql("DELETE FROM transfers; DELETE FROM case_notes; DELETE FROM cases")
-    server.sql("DELETE FROM decisions; DELETE FROM events")
+    server.sql("DELETE FROM payment_reviews; DELETE FROM decisions; DELETE FROM events")
     restore = ["run", "--rm", "-T", "backup", "python", "-m", "app.restore"]
     refused = server.compose(*restore, "--yes", f"/app/backups/{newest.name}", check=False)
     report("a restore is refused while the API runs", "Stop the API" in refused, refused)
@@ -329,8 +343,8 @@ def check_backups(server: Server, report: Report) -> None:
         *("run", "--rm", "-T", "backup", "rclone", "copy", "elsewhere:riskshield", "/app/backups")
     )
     server.compose(*restore, "--yes", f"/app/backups/{newest.name}")
-    after = server.sql("SELECT count(*), max(received_at) FROM events")
-    report("lost events are back after a restore", before == after, (before, after))
+    after = server.sql(contents)
+    report("lost events and verdicts are back after a restore", before == after, (before, after))
     server.compose("up", "--detach", "--wait", "--no-build")
 
 
