@@ -319,6 +319,20 @@ what share of it they have passed on, including this payment.
   example, and passes on 80% of it is held too. Clearing the account prevents that for 30 days.
 - RiskShield sees only the payments sent to it, so cash and other banks are invisible.
 
+## Risk score
+
+An experiment that isn't part of the app yet: a model that learns from past payments how risky a new
+one looks. To train it on made-up payments and compare it with the rules:
+
+```bash
+cd backend
+uv run python -m training
+```
+
+This takes about two minutes and uses a database of its own (`riskshield_test_training`), so it
+doesn't touch your data. The result is in [docs/risk-score.md](docs/risk-score.md). To learn from the
+same payments again, which takes seconds and gives the same result, add `--again`.
+
 ## Back up and restore
 
 A backup is one file with everything in the database: events, decisions, verdicts, cases, rules,
@@ -437,10 +451,11 @@ The API keeps up to 20 database connections open. Requests beyond that wait for 
 | --- | --- |
 | `backend/app` | API, rule engine and database models |
 | `backend/alembic` | Database migrations |
+| `backend/training` | Trains the risk score. Not part of the app |
 | `frontend` | Dashboard |
 | `simulator` | Made-up traffic |
 | `server` | The server's proxy rules, and a check of the whole server setup |
-| `docs` | Tech stack notes, including ideas for later versions |
+| `docs` | Tech stack notes, how to use a server, and how well the risk score works |
 
 ## Stop
 

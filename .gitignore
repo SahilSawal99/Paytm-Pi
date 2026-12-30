@@ -3,6 +3,8 @@
 !.env.example
 !.env.server.example
 backups/
+backend/training/payments.jsonl
+backend/training/model.json
 .venv/
 __pycache__/
 *.pyc
