@@ -7,7 +7,7 @@ from sqlalchemy import text
 from alembic import command
 from app.core.config import Settings
 from app.core.database import create_engine
-from tests.conftest import alembic_config
+from app.core.migrations import alembic_config
 from tests.databases import recreate_database
 
 

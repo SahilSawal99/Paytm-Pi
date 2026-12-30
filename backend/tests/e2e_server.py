@@ -10,9 +10,9 @@ from alembic import command
 from app.__main__ import KEEP_ALIVE_SECONDS
 from app.core.config import SeedSettings, Settings
 from app.core.database import create_engine
+from app.core.migrations import alembic_config
 from app.main import create_app
 from app.seed import seed_all
-from tests.conftest import alembic_config
 from tests.databases import recreate_database
 
 

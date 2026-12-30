@@ -1,11 +1,9 @@
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from datetime import timedelta
-from pathlib import Path
 from uuid import uuid4
 
 import pytest
-from alembic.config import Config
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
@@ -15,20 +13,13 @@ from alembic import command
 from app.api.dependencies import SESSION_COOKIE
 from app.core.config import Settings
 from app.core.database import create_engine
+from app.core.migrations import alembic_config
 from app.core.security import create_session_token
 from app.main import create_app
 from app.models import User
 from app.seed import seed_api_key, seed_rules
 from app.services.auth import start_session
 from tests.databases import recreate_database
-
-BACKEND = Path(__file__).resolve().parents[1]
-
-
-def alembic_config(settings: Settings) -> Config:
-    config = Config(BACKEND / "alembic.ini")
-    config.attributes["url"] = settings.database_url
-    return config
 
 
 @pytest.fixture(scope="session")

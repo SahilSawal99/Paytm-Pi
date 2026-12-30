@@ -154,6 +154,36 @@ what share of it they have passed on, including this payment.
   example, and passes on 80% of it is held too. Clearing the account prevents that for 30 days.
 - RiskShield sees only the payments sent to it, so cash and other banks are invisible.
 
+## Back up and restore
+
+A backup is one file with everything in the database: events, decisions, cases, rules, staff,
+reviews and the audit log. You can make one while the app is running:
+
+```bash
+cd backend
+uv run python -m app.backup
+```
+
+It goes in the `backups` folder, which Git ignores. To put one back, stop the API, then:
+
+```bash
+cd backend
+uv run python -m app.restore ../backups/FILE.dump
+```
+
+You see what is in the backup and what is there now, and nothing changes until you type "yes".
+The data from before is then saved as a backup too, so you can go back. A backup from an older
+version of RiskShield is brought up to date.
+
+- Restoring undoes everything since the backup, including staff who were disabled, rules that
+  were changed and accounts that were marked. Check those afterwards.
+- Everyone has to sign in again.
+- For up to 24 hours, PostgreSQL does the counting that Redis normally does.
+- The file isn't encrypted. It holds customer activity and password hashes, so keep it private,
+  and restore only files that you made yourself.
+- `.env` isn't in the backup. Keep a copy of it somewhere safe.
+- Backups are made only when you run the command, on this computer. Old ones are never deleted.
+
 ## Good to know
 
 - Approval rate is allowed payments ÷ all payments, at the moment of the decision.
@@ -174,7 +204,8 @@ what share of it they have passed on, including this payment.
 ## Before putting this online
 
 Version 1 is made to run on your own computer. For anything else, at least: serve it over
-HTTPS with `COOKIE_SECURE=true` and your own `ALLOWED_ORIGINS`, and set up database backups.
+HTTPS with `COOKIE_SECURE=true` and your own `ALLOWED_ORIGINS`, and run the backup command
+on a schedule, with copies kept on another computer.
 
 The limit on decisions is for each API key and each running copy of the API, so two copies allow
 twice as much. Requests without a valid key are refused but not limited. Use a proxy or firewall
@@ -238,4 +269,4 @@ The API keeps up to 20 database connections open. Requests beyond that wait for 
 ## Stop
 
 Press Ctrl+C in each terminal, then run `docker compose down`. Your data is kept. Adding
-`-v` deletes it.
+`-v` deletes it, but not the files in `backups`.

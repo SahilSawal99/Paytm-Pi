@@ -1,0 +1,397 @@
+"""Backups are made and restored for real, on a database of their own."""
+
+import asyncio
+import re
+from collections.abc import AsyncIterator, Iterator
+from contextlib import ExitStack, asynccontextmanager, contextmanager
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import asyncpg
+import pytest
+from httpx import ASGITransport, AsyncClient
+from pydantic import SecretStr
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from alembic import command
+from app import restore as restore_module
+from app.backup import BackupError, check_backup, run_postgres_tool, save_backup
+from app.core.config import Settings
+from app.core.migrations import alembic_config
+from app.core.security import hash_password
+from app.main import create_app
+from app.models import User
+from app.restore import Summary, comparison, restore
+from app.rules.counters import COUNTING_SINCE_KEY
+from app.seed import seed_api_key, seed_rules
+from tests.conftest import API_KEY
+from tests.databases import recreate_database
+
+PASSWORD = "correct horse battery"  # noqa: S105
+ADMIN = "admin@example.com"
+NOTE = 'ग्राहक said: "it\'s\tmine"\n\\. ₹500'  # characters that are easy to get wrong
+
+
+def yes(backup: Summary, now: Summary) -> bool:
+    return True
+
+
+@asynccontextmanager
+async def database(settings: Settings, name: str) -> AsyncIterator[Any]:
+    connection = await asyncpg.connect(
+        host=settings.postgres_host,
+        port=settings.postgres_port,
+        user=settings.postgres_user,
+        password=settings.postgres_password.get_secret_value(),
+        database=name,
+    )
+    try:
+        yield connection
+    finally:
+        await connection.close()
+
+
+@contextmanager
+def in_use(settings: Settings) -> Iterator[None]:
+    """As if the API is running."""
+    with asyncio.Runner() as runner:
+        connected = database(settings, settings.postgres_db)
+        runner.run(connected.__aenter__())
+        yield
+        runner.run(connected.__aexit__(None, None, None))
+
+
+def run(settings: Settings, name: str, *statements: str) -> None:
+    async def execute() -> None:
+        async with database(settings, name) as connection:
+            for statement in statements:
+                await connection.execute(statement)
+
+    asyncio.run(execute())
+
+
+def contents(settings: Settings) -> dict[str, list[str]]:
+    """Every row of every table, as text."""
+
+    async def read() -> dict[str, list[str]]:
+        async with database(settings, settings.postgres_db) as connection:
+            tables = await connection.fetch(
+                "SELECT tablename FROM pg_tables WHERE schemaname = 'public'"
+            )
+            return {
+                name: [
+                    row[0]
+                    for row in await connection.fetch(f'SELECT t::text FROM "{name}" t ORDER BY 1')  # noqa: S608
+                ]
+                for (name,) in tables
+            }
+
+    return asyncio.run(read())
+
+
+def structure(settings: Settings, folder: Path) -> str:
+    """Tables, constraints, indexes, functions and triggers."""
+    file = folder / uuid4().hex
+    with file.open("wb") as output:
+        options = ["--schema-only", "--username", settings.postgres_user]
+        run_postgres_tool("pg_dump", *options, settings.postgres_db, output=output)
+    lines = []
+    for line in file.read_text().splitlines():
+        if line.startswith(("\\restrict", "\\unrestrict")):
+            continue  # contains a random code
+        if " CHECK (" in line:
+            # PostgreSQL writes 'a'::character varying as ('a'::character varying)::text after a
+            # reload. The meaning is the same, so leave out types and brackets.
+            line = re.sub(r"::(character varying|text)(\[\])?|[()]", "", line)
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def leftovers(settings: Settings) -> list[str]:
+    async def read() -> list[str]:
+        async with database(settings, "postgres") as connection:
+            rows = await connection.fetch(
+                "SELECT datname FROM pg_database WHERE starts_with(datname, $1)",
+                f"{settings.postgres_db}_",
+            )
+            return [row[0] for row in rows]
+
+    return asyncio.run(read())
+
+
+@asynccontextmanager
+async def running_app(settings: Settings) -> AsyncIterator[AsyncClient]:
+    app = create_app(settings)
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(transport=ASGITransport(app), base_url="http://test") as client,
+    ):
+        yield client
+
+
+async def pay(client: AsyncClient, customer: str, rupees: int) -> dict[str, Any]:
+    response = await client.post(
+        "/v1/decisions",
+        headers={"X-API-Key": API_KEY, "Idempotency-Key": uuid4().hex},
+        json={
+            "type": "payment",
+            "customer_id": customer,
+            "device_id": f"dev_{customer}",
+            "occurred_at": "2026-01-01T10:00:00Z",
+            "amount_paise": rupees * 100,
+            "payee_id": "payee_1",
+        },
+    )
+    assert response.status_code == 200
+    result: dict[str, Any] = response.json()
+    return result
+
+
+async def use_every_table(settings: Settings) -> None:
+    app = create_app(settings)
+    async with app.router.lifespan_context(app):
+        async with AsyncSession(app.state.engine) as session, session.begin():
+            await seed_api_key(session, SecretStr(API_KEY))
+            await seed_rules(session)
+            session.add(User(email=ADMIN, password_hash=hash_password(PASSWORD), role="admin"))
+        async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
+            assert (await pay(client, "cust_a", 100))["outcome"] == "allow"
+            assert (await pay(client, "cust_b", 25_000))["outcome"] == "hold"
+            signed_in = await client.post(
+                "/api/auth/login", json={"email": ADMIN, "password": PASSWORD}
+            )
+            assert signed_in.status_code == 200
+            case = (await client.get("/api/cases")).json()["items"][0]["id"]
+            noted = await client.post(f"/api/cases/{case}/notes", json={"body": NOTE})
+            reviewed = await client.post(
+                "/api/accounts/cust_a/review", json={"verdict": "mule", "note": "Seen before"}
+            )
+            assert noted.status_code == reviewed.status_code == 201
+
+
+@pytest.fixture(scope="module")
+def own(settings: Settings) -> Settings:
+    """A database with something in every table. Failed restores must leave it as it is."""
+    own = settings.model_copy(update={"postgres_db": "riskshield_test_backup"})
+    for name in leftovers(own):
+        run(own, "postgres", f'DROP DATABASE "{name}"')
+    recreate_database(own)
+    command.upgrade(alembic_config(own), "head")
+    asyncio.run(use_every_table(own))
+    empty = [table for table, rows in contents(own).items() if not rows]
+    assert empty == []
+    return own
+
+
+@pytest.fixture(scope="module")
+def backup(own: Settings, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return save_backup(own, folder=tmp_path_factory.mktemp("backup"))
+
+
+@pytest.fixture
+def unchanged(own: Settings, tmp_path: Path) -> Iterator[None]:
+    """After the test, the data is the same and nothing is left behind."""
+    before = contents(own)
+    yield
+    assert contents(own) == before
+    assert leftovers(own) == []
+    assert not (tmp_path / "saved").exists()
+
+
+def test_a_restored_copy_matches_the_original_and_can_be_undone(
+    own: Settings, tmp_path: Path
+) -> None:
+    original, original_structure = contents(own), structure(own, tmp_path)
+    file = save_backup(own, folder=tmp_path / "saved")
+
+    async def carry_on() -> None:
+        async with running_app(own) as client:
+            await pay(client, "cust_later", 60_000)
+
+    asyncio.run(carry_on())
+    run(own, own.postgres_db, "UPDATE rules SET enabled = false", "DROP TABLE account_reviews")
+    later, later_structure = contents(own), structure(own, tmp_path)
+    assert later != original
+    assert later_structure != original_structure
+
+    shown: list[tuple[Summary, Summary]] = []
+
+    def look_and_agree(backup: Summary, now: Summary) -> bool:
+        shown.append((backup, now))
+        return True
+
+    result = restore(own, file, look_and_agree, folder=tmp_path / "saved")
+    assert result
+    assert result.previous
+    assert [(backup["Events"], now["Events"]) for backup, now in shown] == [(2, 3)]
+    # Nobody stays signed in. Otherwise a session that was signed out could come back.
+    assert contents(own) == original | {"staff_sessions": []}
+    assert structure(own, tmp_path) == original_structure
+    assert leftovers(own) == []
+
+    # Only the two finished files, which nobody else on this computer can read.
+    assert sorted((tmp_path / "saved").iterdir()) == sorted([file, result.previous])
+    assert {path.stat().st_mode & 0o777 for path in (file, result.previous)} == {0o600}
+
+    assert restore(own, result.previous, yes, folder=tmp_path / "undo")
+    assert contents(own) == later | {"staff_sessions": []}
+    assert structure(own, tmp_path) == later_structure
+
+    assert restore(own, file, yes, folder=tmp_path / "again")
+    assert contents(own) == original | {"staff_sessions": []}
+
+
+def test_payments_from_after_the_backup_are_not_counted(own: Settings, tmp_path: Path) -> None:
+    async def payments_counted(customer: str, times: int) -> int:
+        async with running_app(own) as client:
+            for _ in range(times):
+                decision = await pay(client, customer, 100)
+        async with database(own, own.postgres_db) as connection:
+            query = "SELECT facts->>'payments_10m' FROM decisions WHERE id = $1::uuid"
+            return int(await connection.fetchval(query, decision["decision_id"]))
+
+    async def trust_redis() -> None:
+        app = create_app(own)
+        async with app.router.lifespan_context(app):
+            await app.state.redis.set(COUNTING_SINCE_KEY, 0)
+
+    start = save_backup(own, folder=tmp_path / "start")
+    asyncio.run(trust_redis())
+    assert asyncio.run(payments_counted("cust_count", 1)) == 1
+    file = save_backup(own, folder=tmp_path)
+    assert asyncio.run(payments_counted("cust_count", 5)) == 6
+
+    assert restore(own, file, yes, folder=tmp_path / "saved")
+    assert asyncio.run(payments_counted("cust_count", 1)) == 2
+    assert restore(own, start, yes, folder=tmp_path / "end")
+
+
+def test_an_older_backup_is_brought_up_to_date(own: Settings, tmp_path: Path) -> None:
+    before, before_structure = contents(own), structure(own, tmp_path)
+    file = save_backup(own, folder=tmp_path / "now")
+    command.downgrade(alembic_config(own), "5d0e7c3b81f2")
+    old = save_backup(own, folder=tmp_path / "old")
+    assert restore(own, old, yes, folder=tmp_path / "saved")
+    assert contents(own) == before | {"staff_sessions": []}
+    assert structure(own, tmp_path) == before_structure
+    assert restore(own, file, yes, folder=tmp_path / "end")
+
+
+def test_a_lost_database_can_be_restored(own: Settings, backup: Path, tmp_path: Path) -> None:
+    before = contents(own)
+    run(own, "postgres", f'DROP DATABASE "{own.postgres_db}" WITH (FORCE)')
+    result = restore(own, backup, lambda _, now: now == {}, folder=tmp_path)
+    assert result
+    assert result.previous is None
+    assert contents(own) == before | {"staff_sessions": []}
+
+
+@pytest.mark.usefixtures("unchanged")
+def test_saying_no_changes_nothing(own: Settings, backup: Path, tmp_path: Path) -> None:
+    assert restore(own, backup, lambda *_: False, folder=tmp_path / "saved") is None
+
+
+@pytest.mark.usefixtures("unchanged")
+@pytest.mark.parametrize("damage", ["cut short", "one byte changed", "another file", "missing"])
+def test_damaged_files_are_refused(
+    own: Settings, backup: Path, tmp_path: Path, damage: str
+) -> None:
+    data = bytearray(backup.read_bytes())
+    if damage == "cut short":
+        data = data[: len(data) * 2 // 3]
+    elif damage == "one byte changed":
+        # In the compressed rows of a table.
+        data[data.index(b"\x78", len(data) // 2) + 20] ^= 0xFF
+    elif damage == "another file":
+        data = bytearray(b"just some text")
+    file = tmp_path / "damaged.dump"
+    if damage != "missing":
+        file.write_bytes(data)
+    message = "Can't read" if damage == "missing" else "is damaged, or isn't a backup"
+    with pytest.raises(BackupError, match=message):
+        restore(own, file, yes, folder=tmp_path / "saved")
+
+
+@pytest.mark.usefixtures("unchanged")
+def test_other_databases_and_newer_backups_are_refused(own: Settings, tmp_path: Path) -> None:
+    other = own.model_copy(update={"postgres_db": "riskshield_test_other"})
+    recreate_database(other)
+    run(other, other.postgres_db, "CREATE TABLE recipes (name text)")
+    with pytest.raises(BackupError, match="isn't a RiskShield backup"):
+        restore(own, save_backup(other, folder=tmp_path / "a"), yes, folder=tmp_path / "saved")
+
+    run(
+        other,
+        other.postgres_db,
+        "CREATE TABLE alembic_version (version_num text)",
+        "INSERT INTO alembic_version VALUES ('from_the_future')",
+    )
+    with pytest.raises(BackupError, match="doesn't fit this version"):
+        restore(own, save_backup(other, folder=tmp_path / "b"), yes, folder=tmp_path / "saved")
+
+
+@pytest.mark.usefixtures("unchanged")
+def test_a_database_in_use_is_refused(own: Settings, backup: Path, tmp_path: Path) -> None:
+    with in_use(own), pytest.raises(BackupError, match="Stop the API"):
+        restore(own, backup, yes, folder=tmp_path / "saved")
+
+    # Also when the API is started again just before the swap.
+    with ExitStack() as stack:
+
+        def start_the_api(backup: Summary, now: Summary) -> bool:
+            stack.enter_context(in_use(own))
+            return True
+
+        with pytest.raises(BackupError, match="Stop the API"):
+            restore(own, backup, start_the_api, folder=tmp_path / "saved")
+
+
+def test_the_earlier_data_is_kept_if_it_cannot_be_saved(
+    own: Settings, backup: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = contents(own)
+
+    def full_disk(*_: Any, **__: Any) -> Path:
+        raise BackupError("No space left on device")
+
+    monkeypatch.setattr(restore_module, "save_backup", full_disk)
+    with pytest.raises(BackupError, match="The backup is restored, but") as error:
+        restore(own, backup, yes, folder=tmp_path)
+    [kept] = leftovers(own)
+    assert kept in str(error.value)
+    assert contents(own.model_copy(update={"postgres_db": kept})) == before
+    run(own, "postgres", f'DROP DATABASE "{kept}"')
+
+
+def test_a_failed_backup_leaves_no_file(own: Settings, tmp_path: Path) -> None:
+    with pytest.raises(BackupError, match="does not exist"):
+        save_backup(own, "riskshield_test_nowhere", folder=tmp_path)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_folder_that_cannot_be_written_is_explained(own: Settings, tmp_path: Path) -> None:
+    (tmp_path / "locked").mkdir(mode=0o500)
+    for folder in (tmp_path / "locked", tmp_path / "locked" / "new"):
+        with pytest.raises(BackupError, match="Can't write to"):
+            save_backup(own, folder=folder)
+
+
+def test_docker_problems_are_not_blamed_on_the_file(
+    backup: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("COMPOSE_PROJECT_NAME", "riskshield-not-running")
+    with pytest.raises(BackupError, match="Docker couldn't run pg_restore"):
+        check_backup(backup)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(BackupError, match="Is Docker installed"):
+        check_backup(backup)
+
+
+def test_the_comparison_is_readable() -> None:
+    text = comparison({"Events": 1234, "Latest event": None}, {})
+    assert [line.split() for line in text.splitlines()] == [
+        ["In", "the", "backup", "Now"],
+        ["Events", "1,234", "none"],
+        ["Latest", "event", "none", "none"],
+    ]

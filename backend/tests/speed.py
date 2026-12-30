@@ -26,9 +26,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from alembic import command
 from app.core.config import Settings
 from app.core.database import create_engine
+from app.core.migrations import alembic_config
 from app.rules.counters import COUNTING_SINCE_KEY
 from app.seed import seed_api_key, seed_rules
-from tests.conftest import alembic_config
 from tests.databases import recreate_database
 
 BACKEND = Path(__file__).resolve().parents[1]
