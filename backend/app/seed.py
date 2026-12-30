@@ -1,12 +1,13 @@
-"""Create the first accounts, API key and rules: uv run python -m app.seed
+"""Create the first accounts, API key, rules and demo customers: uv run python -m app.seed
 
 Safe to run again. Anything that already exists is left as it is.
 """
 
 import asyncio
+from datetime import timedelta
 
 from pydantic import SecretStr
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,7 +15,7 @@ from app.api.decisions import hash_api_key
 from app.core.config import SeedSettings, get_settings
 from app.core.database import create_engine
 from app.core.security import hash_password
-from app.models import ApiKey, Rule, User
+from app.models import ApiKey, Customer, CustomerDevice, Device, Rule, User
 from app.models.enums import EventType, Outcome, Role, RuleCategory
 from app.rules.conditions import Condition, ConditionGroup, Operator
 from app.rules.fields import FieldName
@@ -22,6 +23,9 @@ from app.schemas.rules import RuleCreate
 from app.services.rules import add_rule
 
 RUPEE = 100  # paise
+
+# The simulator uses these customers: cust_0001 with dev_0001, and so on.
+DEMO_CUSTOMERS = 200
 
 SEED_RULES = [
     RuleCreate(
@@ -114,12 +118,46 @@ async def seed_rules(session: AsyncSession) -> bool:
     return True
 
 
+async def seed_demo_customers(session: AsyncSession) -> bool:
+    """Made-up customers who have each used one device for 30 to 229 days.
+
+    Without them every device would look new, and ordinary large payments would be held.
+    """
+    created = False
+    for number in range(1, DEMO_CUSTOMERS + 1):
+        first_seen = func.now() - timedelta(days=29 + number)
+        customer_id = await session.scalar(
+            insert(Customer)
+            .values(external_ref=f"cust_{number:04}", created_at=first_seen)
+            .on_conflict_do_nothing(index_elements=[Customer.external_ref])
+            .returning(Customer.id)
+        )
+        device_id = await session.scalar(
+            insert(Device)
+            .values(external_ref=f"dev_{number:04}", first_seen_at=first_seen)
+            .on_conflict_do_nothing(index_elements=[Device.external_ref])
+            .returning(Device.id)
+        )
+        if customer_id and device_id:
+            created = True
+            session.add(
+                CustomerDevice(
+                    customer_id=customer_id,
+                    device_id=device_id,
+                    first_seen_at=first_seen,
+                    last_seen_at=func.now() - timedelta(days=2),
+                )
+            )
+    return created
+
+
 async def seed_all(session: AsyncSession, seed: SeedSettings) -> dict[str, bool]:
     """Returns each item and whether it was created."""
     return {
         **await seed_users(session, seed),
         "API key 'simulator'": await seed_api_key(session, seed.seed_api_key),
         f"{len(SEED_RULES)} starter rules": await seed_rules(session),
+        f"{DEMO_CUSTOMERS} demo customers": await seed_demo_customers(session),
     }
 
 

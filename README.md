@@ -1,38 +1,41 @@
 # RiskShield
 
-A fraud decision platform. It scores payment, login, signup and promo events and
-returns allow, challenge, hold or block, with reasons. All data is synthetic.
+A fraud decision platform. Send it a payment, login, signup or promo event and it answers
+allow, challenge, hold or block, with reasons. Staff review stopped payments on a dashboard.
 
-Version 1 is being built in steps. So far: the decision API, rules, staff login
-and the dashboard. The simulator comes next.
+This is a learning project. All data is made up: never put real customer data in it.
 
 ## What you need
 
 - Docker, running
 - [uv](https://docs.astral.sh/uv/) (installs Python 3.13 for you)
 - Node 24 or later
+- Free ports: 3000, 5434, 6380 and 8000
 
 ## Set up once
 
-From the repository root. The first line creates `.env` with random secrets and
-does nothing if you already have one.
+From the repository root:
 
 ```bash
+# Creates .env with random passwords. Does nothing if you already have one.
 [ -f .env ] || perl -pe 's/=change-me/"=".substr(`openssl rand -hex 24`,0,48)/e' .env.example > .env
-docker compose up -d --wait   # PostgreSQL on 5434, Redis on 6380
+docker compose up -d --wait
 
 cd backend
 uv sync
 uv run alembic upgrade head
-uv run python -m app.seed     # one admin, one analyst, an API key and five rules
+uv run python -m app.seed
 
 cd ../frontend
 npm ci
 ```
 
+The seed step adds one admin, one analyst, an API key, five rules and 200 made-up customers.
+It is safe to run again.
+
 ## Start
 
-Run each in its own terminal, with Docker running:
+Use two terminals, each starting from the repository root:
 
 ```bash
 cd backend && uv run python -m app --reload
@@ -42,13 +45,32 @@ cd backend && uv run python -m app --reload
 cd frontend && npm run dev
 ```
 
-Open <http://localhost:3000>. The emails and passwords are the `SEED_` lines in `.env`:
+Your sign-in details are the `SEED_` lines in `.env`:
 
 ```bash
 grep SEED_ .env
 ```
 
-API docs are at <http://127.0.0.1:8000/docs>.
+Now open <http://localhost:3000>. After a restart of your computer, run
+`docker compose up -d --wait` before these two.
+
+## Try it
+
+1. Sign in as the analyst and open **Transactions**.
+2. In a third terminal, from the repository root, send about 30 seconds of traffic:
+
+   ```bash
+   uv run simulator/run.py
+   ```
+
+   Decisions appear on the page as they are made. At the end, the simulator reports how
+   many attacks were caught and how much ordinary activity was stopped by mistake.
+3. Open **Cases**, choose a held payment, add a note, then approve or reject it.
+4. Sign in as the admin to edit **Rules** and read the **Audit log**.
+
+For more traffic: `uv run simulator/run.py --normal 1000 --attacks 20 --rate 25`. If you run
+it several times within half an hour, the odd ordinary customer may be stopped, because
+they were attacked in an earlier run.
 
 | Page | What it's for |
 | --- | --- |
@@ -58,9 +80,9 @@ API docs are at <http://127.0.0.1:8000/docs>.
 | Rules | Admins create, edit and turn rules on or off. Analysts can read them |
 | Audit log | Sign-ins, rule changes and case actions. Admins only |
 
-## Ask for a decision
+## Ask for a decision yourself
 
-From the repository root, with the API running:
+From the repository root:
 
 ```bash
 KEY=$(grep '^SEED_API_KEY=' .env | cut -d= -f2)
@@ -78,8 +100,11 @@ again and you get the same `decision_id`. Change the amount but keep the key and
 get HTTP 409.
 
 `type` can also be `login` (with `success`), `signup` or `promo` (with `promo_code`).
+Full API docs are at <http://127.0.0.1:8000/docs>.
 
-| Starter rule | When | Outcome |
+## Starter rules
+
+| Rule | When | Decision |
 | --- | --- | --- |
 | New device, large amount | Device used under 24 hours by this customer, ₹20,000 or more | Hold |
 | Repeated failed logins | 5 or more in 30 minutes, then a payment | Hold |
@@ -100,8 +125,15 @@ blocked payments open a case.
 - Changing a `SEED_` password or key in `.env` doesn't change one that already exists.
 - Counts such as "payments in 10 minutes" come from Redis. PostgreSQL takes over while
   Redis is down, and until Redis has a full window of data again.
-- `/health` returns `ok`, `degraded` (Redis is down, the service still works) or
-  `unavailable` with HTTP 503 (PostgreSQL is down).
+- <http://127.0.0.1:8000/health> returns `ok`, `degraded` (Redis is down, decisions still
+  work) or `unavailable` with HTTP 503 (PostgreSQL is down).
+
+## Before putting this online
+
+Version 1 is made to run on your own computer. For anything else, at least: serve it over
+HTTPS with `COOKIE_SECURE=true` and your own `ALLOWED_ORIGINS`, make signing out cancel the
+session on the server (today it only clears the cookie), add rate limits to
+`/v1/decisions`, and set up database backups.
 
 ## Test
 
@@ -111,7 +143,8 @@ touch your data.
 ```bash
 cd backend
 uv run pytest
-uv run ruff check . && uv run ruff format --check . && uv run mypy
+uv run ruff check --config pyproject.toml . ../simulator
+uv run mypy
 ```
 
 ```bash
@@ -121,6 +154,17 @@ npx playwright install chromium   # first time only
 npm run test:e2e
 ```
 
+## Folders
+
+| Folder | Contents |
+| --- | --- |
+| `backend/app` | API, rule engine and database models |
+| `backend/alembic` | Database migrations |
+| `frontend` | Dashboard |
+| `simulator` | Made-up traffic |
+| `docs` | Tech stack notes, including ideas for later versions |
+
 ## Stop
 
-`docker compose down` keeps your data. Adding `-v` deletes it.
+Press Ctrl+C in each terminal, then run `docker compose down`. Your data is kept. Adding
+`-v` deletes it.

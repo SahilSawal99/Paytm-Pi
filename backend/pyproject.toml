@@ -44,7 +44,7 @@ select = ["E", "F", "I", "UP", "B", "ASYNC", "S", "DTZ", "RUF"]
 python_version = "3.13"
 strict = true
 plugins = ["pydantic.mypy"]
-files = ["app", "tests", "alembic/env.py"]
+files = ["app", "tests", "alembic/env.py", "../simulator/run.py"]
 
 [[tool.mypy.overrides]]
 module = ["asyncpg"]
