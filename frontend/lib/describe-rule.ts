@@ -1,6 +1,12 @@
 import { formatValue } from "./format";
 import { EVENT_TYPES, OPERATORS, OUTCOMES, RULE_CATEGORIES } from "./labels";
-import type { Condition, ConditionGroup, Rule, RuleField } from "./types";
+import type {
+  Condition,
+  ConditionGroup,
+  Rule,
+  RuleField,
+  RuleSnapshot,
+} from "./types";
 
 /** The part of a rule that decides. */
 export type Logic = Pick<Rule, "event_type" | "condition" | "outcome">;
@@ -88,6 +94,18 @@ export function describeChanges(
     ...describeLogicChanges(before, after, fields),
   ];
 }
+
+/** The same, and whether the rule was turned on or off. */
+export const describeRuleChange = (
+  before: RuleSnapshot,
+  after: RuleSnapshot,
+  fields: RuleField[],
+): string[] => [
+  ...describeChanges(before, after, fields),
+  ...(before.enabled === after.enabled
+    ? []
+    : [after.enabled ? "Turned on" : "Turned off"]),
+];
 
 function conditionChanges(
   before: Condition[],

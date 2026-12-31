@@ -339,6 +339,9 @@ export type Rule = {
 export type RuleVersion = Omit<Rule, "id" | "updated_at"> & {
   /** Empty for the rules that RiskShield started with. */
   changed_by: string | null;
+  reason: string | null;
+  /** Empty if it needed none. */
+  approval: RuleApproval | null;
   /** The earlier version that this one went back to. */
   same_as: number | null;
   /** Empty if it was off. */
@@ -357,7 +360,67 @@ export type RuleField = {
   event_types: EventType[];
 };
 
-export type RuleFields = { fields: RuleField[]; operators: Operator[] };
+export type RuleFields = {
+  fields: RuleField[];
+  operators: Operator[];
+  /** Another admin has to approve changes that affect payments. */
+  approvals: boolean;
+  /** How many there are besides you. */
+  other_admins: number;
+};
+
+export type RuleApproval = {
+  /** Empty while nobody has looked at a change that counts already. */
+  by: string | null;
+  at: string | null;
+  /** It counted before anyone had approved it. */
+  applied_first: boolean;
+  maybe_one_person: boolean | null;
+};
+
+export type RuleChangeStatus =
+  | "waiting"
+  /** It counts already, but no other admin has looked at it. */
+  | "unapproved"
+  | "approved"
+  | "rejected"
+  | "withdrawn"
+  /** The rule was changed in the meantime. */
+  | "outdated"
+  /** The person who asked is no longer an admin. */
+  | "left"
+  | "expired";
+
+/** A whole rule at one moment. */
+export type RuleSnapshot = Omit<
+  Rule,
+  "id" | "version" | "created_at" | "updated_at"
+>;
+
+/** A change that another admin has to approve. */
+export type RuleChange = {
+  id: string;
+  rule_id: string;
+  status: RuleChangeStatus;
+  asked_by: string;
+  /** You asked, so someone else has to approve it. */
+  mine: boolean;
+  created_at: string;
+  /** Only while it waits. */
+  waits_until: string | null;
+  reason: string;
+  before: RuleSnapshot;
+  after: RuleSnapshot;
+  /** The version that it made, if it counts. */
+  applied_version: number | null;
+  applied_first: boolean;
+  decided_by: string | null;
+  closed_at: string | null;
+  /** Why it was rejected. */
+  note: string | null;
+  /** The asker and whoever decided, or you if you can still decide. */
+  maybe_one_person: boolean | null;
+};
 
 export type SummaryProblem =
   | "nothing_open"

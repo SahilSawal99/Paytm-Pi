@@ -275,6 +275,8 @@ class RuleChangeResponse(BaseModel):
     closed_at: datetime | None
     # Why it was rejected.
     note: str | None
+    # The person who asked, and whoever decided. Until then, an admin who can decide sees it for
+    # themselves.
     maybe_one_person: bool | None
 
 

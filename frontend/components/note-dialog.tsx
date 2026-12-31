@@ -10,16 +10,20 @@ import { Textarea } from "@/components/ui/textarea";
 /** Asks for a note before saving. The note is required. */
 export function NoteDialog({
   label,
+  maxLength = 2000,
   onSave,
   ...dialog
 }: {
   /** What to write in the note. */
   label: string;
+  maxLength?: number;
   onSave: (note: string) => Promise<unknown>;
   trigger: React.ReactNode;
   title: string;
   description: React.ReactNode;
   confirmLabel: string;
+  /** Closed without saving, perhaps because it was refused. */
+  onCancel?: () => void;
 }) {
   const queryClient = useQueryClient();
   const noteId = useId();
@@ -40,7 +44,7 @@ export function NoteDialog({
         <Textarea
           id={noteId}
           value={note}
-          maxLength={2000}
+          maxLength={maxLength}
           onChange={(event) => setNote(event.target.value)}
         />
       </div>

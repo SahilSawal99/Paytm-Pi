@@ -8,7 +8,7 @@ from uuid import UUID
 
 import pretend_claude
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from pydantic import SecretStr
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from alembic import command
 from app import summaries
 from app.__main__ import KEEP_ALIVE_SECONDS
+from app.api.dependencies import get_app_settings
 from app.core.config import SeedSettings, Settings, SummarySettings
 from app.core.database import create_engine
 from app.core.migrations import alembic_config
@@ -50,19 +51,24 @@ async def seed(settings: Settings) -> None:
             session, "e2e-newcomer", temporary_until=datetime.now(UTC) + timedelta(days=3)
         )
         await add_staff(session, "e2e-changer")
+        # Approves what the first admin asks for.
+        await add_staff(session, "e2e-approver", role="admin")
         await add_alerts(session)
     await engine.dispose()
 
 
 async def add_staff(
-    session: AsyncSession, name: str, temporary_until: datetime | None = None
+    session: AsyncSession,
+    name: str,
+    temporary_until: datetime | None = None,
+    role: str = "analyst",
 ) -> None:
     session.add(
         User(
             email=f"{name}@riskshield.example",
             password_hash=await hash_password(f"{name}-pass"),
             password_expires_at=temporary_until,
-            role="analyst",
+            role=role,
         )
     )
 
@@ -146,6 +152,17 @@ def let_tests_pass_the_time(app: FastAPI) -> None:
             )
 
 
+def let_tests_need_approval(app: FastAPI, settings: Settings) -> None:
+    """Changes to rules need it only in browsers with this cookie. The other tests run meanwhile."""
+
+    def settings_for(request: Request) -> Settings:
+        return settings.model_copy(
+            update={"rule_approvals": "e2e_rule_approvals" in request.cookies}
+        )
+
+    app.dependency_overrides[get_app_settings] = settings_for
+
+
 def write_summaries(settings: Settings) -> None:
     """As beside the real API, but with the pretend Claude, so these tests never cost anything."""
     # Slow enough for the tests to see that it is being written.
@@ -174,6 +191,7 @@ def main() -> None:
     asyncio.run(seed(settings))
     app = create_app(settings)
     let_tests_pass_the_time(app)
+    let_tests_need_approval(app, settings)
     write_summaries(settings)
     uvicorn.run(
         app,

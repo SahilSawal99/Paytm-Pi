@@ -23,14 +23,16 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import {
-  describeChanges,
   describeLogic,
   describeLogicChanges,
+  describeRuleChange,
   type Logic,
 } from "@/lib/describe-rule";
 import { formatDuration, formatNumber, shortName } from "@/lib/format";
-import type { RuleField, RuleVersion } from "@/lib/types";
+import type { RuleApproval, RuleField, RuleVersion } from "@/lib/types";
 import { useApi } from "@/lib/use-api";
+
+import { MaybeOnePerson } from "./rule-changes";
 
 const SHOWN_AT_FIRST = 10;
 
@@ -241,14 +243,11 @@ function WhatChanged({
   fields: RuleField[];
 }) {
   const lines = before
-    ? describeChanges(before, version, fields)
+    ? describeRuleChange(before, version, fields)
     : [
         version.changed_by ? "Created" : "Came with RiskShield",
         ...describeLogic(version, fields),
       ];
-  if (before && before.enabled !== version.enabled) {
-    lines.push(version.enabled ? "Turned on" : "Turned off");
-  }
   return (
     <>
       <ul>
@@ -257,6 +256,7 @@ function WhatChanged({
         ))}
         {version.same_as && <li>Same as version {version.same_as}</li>}
       </ul>
+      {version.reason && <p className="italic">“{version.reason}”</p>}
       <p className="text-xs text-muted-foreground">
         {version.changed_by && (
           <>
@@ -268,6 +268,29 @@ function WhatChanged({
         )}
         <DateTime value={version.created_at} />
       </p>
+      {version.approval && <Approval approval={version.approval} />}
+    </>
+  );
+}
+
+function Approval({ approval }: { approval: RuleApproval }) {
+  if (!approval.by || !approval.at) {
+    return (
+      <p className="text-xs font-medium">Counts without approval so far</p>
+    );
+  }
+  return (
+    <>
+      <p className="text-xs text-muted-foreground">
+        {approval.applied_first ? "Approved afterwards by" : "Approved by"}{" "}
+        <span title={approval.by}>{shortName(approval.by)}</span>
+        {approval.applied_first && (
+          <>
+            , <DateTime value={approval.at} />
+          </>
+        )}
+      </p>
+      {approval.maybe_one_person && <MaybeOnePerson />}
     </>
   );
 }

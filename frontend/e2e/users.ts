@@ -7,6 +7,12 @@ export const E2E_USERS = {
   },
 };
 
+/** Another admin, made by tests/e2e_server.py. */
+export const E2E_APPROVER = {
+  email: "e2e-approver@riskshield.example",
+  password: "e2e-approver-pass",
+};
+
 /** Made by tests/e2e_server.py, each for one test, because their passwords change. */
 export const E2E_NEWCOMER = {
   email: "e2e-newcomer@riskshield.example",

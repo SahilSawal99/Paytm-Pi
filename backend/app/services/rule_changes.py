@@ -5,6 +5,7 @@ Until then it is kept apart from the rule, so the decisions know nothing of it.
 """
 
 from collections import defaultdict
+from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -390,15 +391,18 @@ async def _decide(
     **values: Any,
 ) -> None:
     # All at once, or the database would refuse it as half decided.
-    values["maybe_one_person"] = await _maybe_one_person(session, change.asked_by, admin.id)
+    maybe_one_person = await _one_person_check(session)
+    values["maybe_one_person"] = maybe_one_person(change.asked_by, admin.id)
     values |= {"status": status, "decided_by": admin.id, "closed_at": func.now()}
     for column, value in values.items():
         setattr(change, column, value)
 
 
-async def _maybe_one_person(session: AsyncSession, first: UUID, second: UUID) -> bool:
-    """Whoever gives out a temporary password could have signed in with it before its owner. So one
-    admin may have used both accounts, if they gave access to one or to both of them lately.
+async def _one_person_check(session: AsyncSession) -> Callable[[UUID, UUID], bool]:
+    """Returns whether one person may have used both of two accounts.
+
+    Whoever gives out a temporary password could have signed in with it before its owner. So one
+    admin may have, if they gave access to one or to both of them lately.
     """
     given = await session.execute(
         select(AuditLog.target_id, AuditLog.actor_id).where(
@@ -425,14 +429,14 @@ async def _maybe_one_person(session: AsyncSession, first: UUID, second: UUID) ->
             look_at += new
         return found
 
-    return not may_be(first).isdisjoint(may_be(second))
+    return lambda first, second: not may_be(first).isdisjoint(may_be(second))
 
 
 async def _list(
     session: AsyncSession, user: User, wanted: Select[UUID], *order: Any
 ) -> list[RuleChangeResponse]:
     asker, decider = aliased(User), aliased(User)
-    rows = await session.execute(
+    result = await session.execute(
         select(
             RuleChange,
             _STATUS.label("status"),
@@ -452,6 +456,16 @@ async def _list(
         .where(RuleChange.id.in_(wanted))
         .order_by(*order)
     )
+    rows = result.all()
+    # An admin who can still decide hears before that what the history would say about it.
+    to_decide = {
+        change.id
+        for change, status, *_ in rows
+        if user.role == Role.ADMIN
+        and change.asked_by != user.id
+        and status in {RuleChangeStatus.WAITING, RuleChangeStatus.UNAPPROVED}
+    }
+    maybe_one_person = await _one_person_check(session) if to_decide else None
     return [
         RuleChangeResponse(
             id=change.id,
@@ -475,7 +489,11 @@ async def _list(
                 else change.closed_at
             ),
             note=change.note,
-            maybe_one_person=change.maybe_one_person,
+            maybe_one_person=(
+                maybe_one_person(change.asked_by, user.id)
+                if maybe_one_person and change.id in to_decide
+                else change.maybe_one_person
+            ),
         )
         for change, status, before, asked_by, decided_by in rows
     ]

@@ -1,4 +1,4 @@
-import { describeChanges, type RuleContent } from "@/lib/describe-rule";
+import { describeRuleChange } from "@/lib/describe-rule";
 import {
   accountPath,
   devicePath,
@@ -6,7 +6,7 @@ import {
   formatDateTime,
   formatPaise,
 } from "@/lib/format";
-import type { AuditEntry, RuleField } from "@/lib/types";
+import type { AuditEntry, RuleField, RuleSnapshot } from "@/lib/types";
 
 /** One readable sentence per entry, and where to look at the thing it's about. */
 export function describeEntry(
@@ -76,16 +76,47 @@ export function describeEntry(
         text: `Switched on API key “${details.name}” again, with a new key`,
       };
     case "rule.created":
-      return { text: `Created rule “${details.name}”`, ...rule };
+      return { text: `Created rule “${details.name}”${why(details)}`, ...rule };
     case "rule.updated":
       return {
-        text: `Edited rule “${details.name}”${changesOf(details, fields)}`,
+        text: `Edited rule “${details.name}”${unapproved(details)}${changesOf(details, fields)}${why(details)}`,
         ...rule,
       };
     case "rule.enabled":
-      return { text: `Turned on rule “${details.name}”`, ...rule };
+      return {
+        text: `Turned on rule “${details.name}”${unapproved(details)}${why(details)}`,
+        ...rule,
+      };
     case "rule.disabled":
-      return { text: `Turned off rule “${details.name}”`, ...rule };
+      return {
+        text: `Turned off rule “${details.name}”${unapproved(details)}${why(details)}`,
+        ...rule,
+      };
+    case "rule.asked":
+      return {
+        text: `Asked for approval to change rule “${details.name}”${changesOf(details, fields)}${why(details)}`,
+        ...rule,
+      };
+    case "rule.approved":
+      return {
+        text: `Approved a change by ${details.asked_by} to rule “${details.name}”${changesOf(details, fields)}${why(details)}`,
+        ...rule,
+      };
+    case "rule.rejected":
+      return {
+        text: `Rejected a change by ${details.asked_by} to rule “${details.name}”${why(details)}`,
+        ...rule,
+      };
+    case "rule.withdrawn":
+      return {
+        text: `Withdrew their change to rule “${details.name}”`,
+        ...rule,
+      };
+    case "rule.looked_at":
+      return {
+        text: `Approved version ${details.checked_version} of rule “${details.name}”, which ${details.asked_by} had applied without approval`,
+        ...rule,
+      };
     case "case.approved":
       return { text: `Approved payment: ${payment()}`, ...caseLink };
     case "case.rejected":
@@ -154,10 +185,16 @@ function changesOf(
   fields?: RuleField[],
 ): string {
   if (!fields) return "";
-  const changes = describeChanges(
-    before as RuleContent,
-    after as RuleContent,
+  const changes = describeRuleChange(
+    before as RuleSnapshot,
+    after as RuleSnapshot,
     fields,
   );
   return `. ${changes.join("; ")}`;
 }
+
+const unapproved = ({ without_approval }: AuditEntry["details"]) =>
+  without_approval ? " without approval" : "";
+
+const why = ({ reason }: AuditEntry["details"]) =>
+  reason ? `. Reason: ${reason}` : "";

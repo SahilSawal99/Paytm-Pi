@@ -1,13 +1,15 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { Plus } from "lucide-react";
+import { Hourglass, Plus } from "lucide-react";
+import { useState } from "react";
 
 import { OutcomeBadge } from "@/components/badges";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Link } from "@/components/link";
 import { PageHeader } from "@/components/page-header";
 import { Message, QueryView } from "@/components/query-view";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -21,12 +23,16 @@ import {
 import { api } from "@/lib/api";
 import { conditionsOf, describeCondition } from "@/lib/describe-rule";
 import { EVENT_TYPES, RULE_CATEGORIES } from "@/lib/labels";
-import type { Rule, RuleField, RuleFields } from "@/lib/types";
+import type { Rule, RuleChange, RuleFields } from "@/lib/types";
 import { useApi } from "@/lib/use-api";
+
+import { ReasonFields } from "./reason-fields";
+import { ChangesProblem } from "./rule-changes";
 
 export function RulesView({ canEdit }: { canEdit: boolean }) {
   const rules = useApi<Rule[]>("/rules");
-  const fields = useApi<RuleFields>("/rule-fields");
+  const options = useApi<RuleFields>("/rule-fields");
+  const changes = useApi<RuleChange[]>("/rule-changes");
 
   return (
     <>
@@ -43,8 +49,8 @@ export function RulesView({ canEdit }: { canEdit: boolean }) {
           </Button>
         )}
       </PageHeader>
-      <QueryView query={fields}>
-        {({ fields }) => (
+      <QueryView query={options}>
+        {(options) => (
           <QueryView query={rules}>
             {(rules) =>
               rules.length === 0 ? (
@@ -52,7 +58,15 @@ export function RulesView({ canEdit }: { canEdit: boolean }) {
                   <p>No rules yet, so every event is allowed.</p>
                 </Message>
               ) : (
-                <RulesTable rules={rules} fields={fields} canEdit={canEdit} />
+                <>
+                  <ChangesProblem query={changes} />
+                  <RulesTable
+                    rules={rules}
+                    options={options}
+                    changes={changes.data ?? []}
+                    canEdit={canEdit}
+                  />
+                </>
               )
             }
           </QueryView>
@@ -64,13 +78,18 @@ export function RulesView({ canEdit }: { canEdit: boolean }) {
 
 function RulesTable({
   rules,
-  fields,
+  options,
+  changes,
   canEdit,
 }: {
   rules: Rule[];
-  fields: RuleField[];
+  options: RuleFields;
+  /** Those that another admin still has to decide on. */
+  changes: RuleChange[];
   canEdit: boolean;
 }) {
+  const changesOf = ({ id }: Rule) =>
+    changes.filter(({ rule_id }) => rule_id === id);
   return (
     <div className="overflow-hidden rounded-xl border bg-card">
       <Table>
@@ -96,19 +115,24 @@ function RulesTable({
                 <p className="text-muted-foreground">
                   {RULE_CATEGORIES[rule.category]}
                 </p>
+                <ApprovalBadges changes={changesOf(rule)} />
               </TableCell>
               <TableCell className="align-top">
                 {EVENT_TYPES[rule.event_type]}
               </TableCell>
               <TableCell className="min-w-64 align-top whitespace-normal">
-                <ConditionSummary rule={rule} fields={fields} />
+                <ConditionSummary rule={rule} fields={options.fields} />
               </TableCell>
               <TableCell className="align-top">
                 <OutcomeBadge outcome={rule.outcome} />
               </TableCell>
               <TableCell className="align-top">
                 {canEdit ? (
-                  <RuleSwitch rule={rule} />
+                  <RuleSwitch
+                    rule={rule}
+                    options={options}
+                    changeWaits={changesOf(rule).some(isWaiting)}
+                  />
                 ) : rule.enabled ? (
                   "On"
                 ) : (
@@ -128,7 +152,7 @@ function ConditionSummary({
   fields,
 }: {
   rule: Rule;
-  fields: RuleField[];
+  fields: RuleFields["fields"];
 }) {
   const conditions = conditionsOf(rule.condition);
   return (
@@ -147,9 +171,36 @@ function ConditionSummary({
   );
 }
 
-function RuleSwitch({ rule }: { rule: Rule }) {
+const isWaiting = ({ status }: RuleChange) => status === "waiting";
+
+function ApprovalBadges({ changes }: { changes: RuleChange[] }) {
+  const badges = [
+    changes.some(isWaiting) && "Change waits",
+    changes.some(({ status }) => status === "unapproved") && "Not approved yet",
+  ].filter((text) => text !== false);
+  return badges.map((text) => (
+    <Badge key={text} variant="outline" className="mt-1 mr-1 gap-1 bg-card">
+      <Hourglass aria-hidden="true" />
+      {text}
+    </Badge>
+  ));
+}
+
+const NOTHING_CHOSEN = { reason: "", applyNow: false };
+
+function RuleSwitch({
+  rule,
+  options,
+  changeWaits,
+}: {
+  rule: Rule;
+  options: RuleFields;
+  changeWaits: boolean;
+}) {
   const queryClient = useQueryClient();
+  const [{ reason, applyNow }, setChosen] = useState(NOTHING_CHOSEN);
   const next = !rule.enabled;
+  const asks = options.approvals && !applyNow;
   return (
     <ConfirmDialog
       trigger={
@@ -161,19 +212,45 @@ function RuleSwitch({ rule }: { rule: Rule }) {
       }
       title={next ? `Turn on “${rule.name}”?` : `Turn off “${rule.name}”?`}
       description={
-        next
-          ? "New events will be checked against this rule straight away."
-          : "New events will no longer be checked against this rule. Past decisions stay as they are."
+        asks
+          ? `It stays ${next ? "off" : "on"} until another admin has approved this.`
+          : next
+            ? "New events will be checked against this rule straight away."
+            : "New events will no longer be checked against this rule. Past decisions stay as they are."
       }
-      confirmLabel={next ? "Turn on" : "Turn off"}
+      confirmLabel={asks ? "Ask for approval" : next ? "Turn on" : "Turn off"}
+      ready={!options.approvals || reason.trim() !== ""}
+      onCancel={() => setChosen(NOTHING_CHOSEN)}
       onConfirm={async () => {
         await api(`/rules/${rule.id}/status`, {
           method: "PATCH",
-          body: { enabled: next },
+          body: {
+            enabled: next,
+            reason: reason.trim() || null,
+            apply_now: options.approvals && applyNow,
+          },
         });
+        setChosen(NOTHING_CHOSEN);
         await queryClient.invalidateQueries();
       }}
-    />
+    >
+      <ReasonFields
+        reason={{
+          value: reason,
+          onChange: (event) =>
+            setChosen({ applyNow, reason: event.target.value }),
+        }}
+        applyNow={{
+          checked: applyNow,
+          onChange: (event) =>
+            setChosen({ reason, applyNow: event.target.checked }),
+        }}
+        needsApproval={options.approvals}
+        applied={applyNow}
+        otherAdmins={options.other_admins}
+        changeWaits={changeWaits}
+      />
+    </ConfirmDialog>
   );
 }
 

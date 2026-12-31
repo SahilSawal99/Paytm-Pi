@@ -2,9 +2,10 @@
 
 import { PageHeader } from "@/components/page-header";
 import { QueryView } from "@/components/query-view";
-import type { Rule, RuleFields } from "@/lib/types";
+import type { Rule, RuleChange, RuleFields } from "@/lib/types";
 import { useApi } from "@/lib/use-api";
 
+import { ChangesNotMade, ChangesProblem, OpenChanges } from "./rule-changes";
 import { RuleForm } from "./rule-form";
 
 const BACK = { href: "/rules", label: "Rules" };
@@ -32,6 +33,9 @@ export function EditRuleView({
   const rule = useApi<Rule>(`/rules/${encodeURIComponent(id)}`, {
     fresh: true,
   });
+  const changes = useApi<RuleChange[]>(
+    `/rules/${encodeURIComponent(id)}/changes`,
+  );
   return (
     <>
       <PageHeader
@@ -46,7 +50,33 @@ export function EditRuleView({
         {(options) => (
           <QueryView query={rule} notFound="This rule doesn't exist.">
             {(rule) => (
-              <RuleForm options={options} rule={rule} canEdit={canEdit} />
+              <div className="space-y-4">
+                <ChangesProblem query={changes} />
+                {changes.data && (
+                  <OpenChanges
+                    changes={changes.data}
+                    changedAt={rule.updated_at}
+                    fields={options.fields}
+                    canEdit={canEdit}
+                  />
+                )}
+                <RuleForm
+                  // An approved change makes another version, which the form then has to show.
+                  key={rule.version}
+                  options={options}
+                  rule={rule}
+                  canEdit={canEdit}
+                  changeWaits={changes.data?.some(
+                    ({ status }) => status === "waiting",
+                  )}
+                />
+                {changes.data && (
+                  <ChangesNotMade
+                    changes={changes.data}
+                    fields={options.fields}
+                  />
+                )}
+              </div>
             )}
           </QueryView>
         )}

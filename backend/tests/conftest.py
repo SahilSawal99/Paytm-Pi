@@ -31,6 +31,8 @@ def settings() -> Settings:
         update={
             "postgres_db": "riskshield_test",
             "redis_url": base.redis_url.rsplit("/", 1)[0] + "/15",
+            # Perhaps on in .env. The tests that are about it turn it on themselves.
+            "rule_approvals": False,
         }
     )
 

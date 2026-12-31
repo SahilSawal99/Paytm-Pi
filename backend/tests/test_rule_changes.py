@@ -510,6 +510,12 @@ async def test_it_says_when_one_person_may_have_used_both_accounts(
                     created_at=datetime.now(UTC) - ago,
                 )
             )
+    # Whoever can approve it hears that first. Others can't say yet who will.
+    assert (await rule.changes(other))[0]["maybe_one_person"] is expected
+    everything = {row["id"]: row for row in (await other.get("/api/rule-changes")).json()}
+    assert everything[change]["maybe_one_person"] is expected
+    for who in (admin, analyst):
+        assert (await rule.changes(who))[0]["maybe_one_person"] is None
     assert (await decide(other, change, "approve")).status_code == 204
     assert (await rule.changes(admin))[0]["maybe_one_person"] is expected
     assert (await history(admin, rule.id))[0]["approval"]["maybe_one_person"] is expected

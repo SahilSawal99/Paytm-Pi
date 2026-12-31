@@ -23,7 +23,7 @@ import {
   NativeSelectOption,
 } from "@/components/ui/native-select";
 import { api } from "@/lib/api";
-import type { Logic } from "@/lib/describe-rule";
+import { describeLogicChanges, type Logic } from "@/lib/describe-rule";
 import {
   EVENT_TYPES,
   OPERATORS,
@@ -40,6 +40,7 @@ import type {
   Unit,
 } from "@/lib/types";
 
+import { REASON_MISSING, ReasonFields } from "./reason-fields";
 import { RuleHistory } from "./rule-history";
 import { RuleTest } from "./rule-test";
 import { parseValue, UNIT_HELP, valueToInput } from "./rule-values";
@@ -60,6 +61,8 @@ function createSchema(unitOf: (field: string) => Unit) {
     outcome: z.string(),
     match: z.enum(["all", "any"]),
     enabled: z.boolean(),
+    reason: z.string(),
+    apply_now: z.boolean(),
     conditions: z.array(
       z
         .object({ field: z.string(), op: z.string(), value: z.string() })
@@ -84,8 +87,10 @@ function initialValues(
   fields: RuleField[],
   unitOf: (field: string) => Unit,
 ): RuleValues {
+  const options = { reason: "", apply_now: false };
   if (!rule) {
     return {
+      ...options,
       name: "",
       category: "transaction_fraud",
       event_type: "payment",
@@ -96,6 +101,7 @@ function initialValues(
     };
   }
   return {
+    ...options,
     name: rule.name,
     category: rule.category,
     event_type: rule.event_type,
@@ -116,11 +122,14 @@ export function RuleForm({
   rule,
   options,
   canEdit,
+  changeWaits = false,
 }: {
   /** The rule to edit, or nothing for a new one. */
   rule?: Rule;
   options: RuleFields;
   canEdit: boolean;
+  /** Another admin still has to decide on a change to this rule. */
+  changeWaits?: boolean;
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -137,6 +146,7 @@ export function RuleForm({
     getValues,
     setValue,
     setError,
+    setFocus,
     clearErrors,
     trigger,
     formState: { errors, isSubmitting },
@@ -147,7 +157,10 @@ export function RuleForm({
   const conditions = useFieldArray({ control, name: "conditions" });
   const eventType = useWatch({ control, name: "event_type" });
   const watched = useWatch({ control, name: "conditions" });
-  const [outcome, match] = useWatch({ control, name: ["outcome", "match"] });
+  const [outcome, match, enabled, applyNow] = useWatch({
+    control,
+    name: ["outcome", "match", "enabled", "apply_now"],
+  });
 
   const inForm = {
     event_type: eventType,
@@ -204,6 +217,15 @@ export function RuleForm({
     };
   }
 
+  // A rule that's off affects nothing, and neither does another name or category.
+  const affectsPayments = rule
+    ? rule.enabled &&
+      describeLogicChanges(rule, toLogic(inForm) as Logic, options.fields)
+        .length > 0
+    : enabled;
+  const needsApproval = options.approvals && affectsPayments;
+  const asks = needsApproval && !applyNow;
+
   /** Everything that decides. The rule keeps its name, its category and whether it's on. */
   function putInForm(version: RuleVersion) {
     const old = initialValues(version, options.fields, unitOf);
@@ -216,10 +238,19 @@ export function RuleForm({
   }
 
   async function onSubmit(values: RuleValues) {
+    const reason = values.reason.trim();
+    if (needsApproval && !reason) {
+      setError("reason", { message: REASON_MISSING });
+      // The fields are disabled until this function has ended.
+      setTimeout(() => setFocus("reason"));
+      return;
+    }
     const body = {
       name: values.name,
       category: values.category,
       ...toLogic(values),
+      reason: reason || null,
+      apply_now: needsApproval && values.apply_now,
     };
     try {
       if (rule) {
@@ -416,15 +447,33 @@ export function RuleForm({
                   Turn this rule on when it&apos;s saved
                 </label>
                 <FieldDescription>
-                  Rules that are on affect the very next event. You can test this one below first.
+                  {options.approvals
+                    ? "Another admin has to approve that. Until then, the rule is saved but off. You can test it below first."
+                    : "Rules that are on affect the very next event. You can test this one below first."}
                 </FieldDescription>
               </Field>
             )}
 
             {canEdit && (
+              <ReasonFields
+                reason={register("reason")}
+                applyNow={register("apply_now")}
+                needsApproval={needsApproval}
+                applied={applyNow}
+                otherAdmins={options.other_admins}
+                changeWaits={changeWaits}
+                error={errors.reason?.message}
+              />
+            )}
+
+            {canEdit && (
               <div className="flex gap-3">
                 <Button type="submit" size="lg">
-                  {isSubmitting ? "Saving…" : "Save rule"}
+                  {isSubmitting
+                    ? "Saving…"
+                    : asks
+                      ? "Ask for approval"
+                      : "Save rule"}
                 </Button>
                 <Button
                   type="button"
