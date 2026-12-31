@@ -10,7 +10,8 @@ from app.models import Alert, Customer, PaymentStop, User
 from app.models.enums import AlertKind, SlackStatus
 from app.schemas.alerts import AlertItem, AlertsResponse, ManyStopped, StoppedAccount
 from app.schemas.common import PageParams
-from app.services.alerts import KEEP_TRYING, is_running
+from app.services.alerts import KEEP_TRYING, PROGRAM
+from app.services.programs import is_running
 
 ACCOUNTS_PER_ALERT = 10
 
@@ -50,7 +51,7 @@ async def list_alerts(
         total=total or 0,
         page=page.page,
         page_size=page.page_size,
-        running=await is_running(session),
+        running=await is_running(session, PROGRAM),
     )
 
 

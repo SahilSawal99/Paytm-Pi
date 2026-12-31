@@ -27,6 +27,7 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
+pythonpath = ["../simulator"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
@@ -47,9 +48,16 @@ select = ["E", "F", "I", "UP", "B", "ASYNC", "S", "DTZ", "RUF"]
 python_version = "3.13"
 strict = true
 plugins = ["pydantic.mypy"]
-# Training uses the simulator, which is a single file of its own.
+# Training and tests use the simulator, whose files stand on their own.
 mypy_path = "../simulator"
-files = ["app", "tests", "training", "alembic/env.py", "../simulator/run.py"]
+files = [
+    "app",
+    "tests",
+    "training",
+    "alembic/env.py",
+    "../simulator/run.py",
+    "../simulator/payment_system.py",
+]
 
 [[tool.mypy.overrides]]
 module = ["asyncpg"]

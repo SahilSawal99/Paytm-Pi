@@ -207,7 +207,8 @@ A payment's page shows how its check ended, and **Transactions** can be filtered
 ## Ask what staff decided
 
 `hold` means that your app keeps the money and waits. Staff have 24 hours to approve or reject the
-payment. Ask what they decided, once a minute for example:
+payment. RiskShield can [tell your app when to ask](#hear-when-staff-have-decided) what they decided,
+or your app asks once a minute, for example:
 
 ```bash
 curl -s http://127.0.0.1:8000/v1/staff-decisions \
@@ -242,6 +243,66 @@ each `decision_id`.
   held already keep the time they had.
 - RiskShield never moves money. It can't make your app wait or ask, and it can't call a payment back
   once you have a yes.
+
+### Hear when staff have decided
+
+With this, your app doesn't have to keep asking. Within seconds after staff decide, or after the
+time runs out, RiskShield sends it a message that means "ask about this payment now".
+
+To try it with a pretend payment system:
+
+1. Make a secret, and put it in `.env` together with the address:
+
+   ```bash
+   echo "whsec_$(openssl rand -base64 32)"
+   ```
+
+   ```
+   PAYMENT_SYSTEM_URL=http://127.0.0.1:9000
+   PAYMENT_SYSTEM_SECRET=
+   ```
+
+2. Start the pretend payment system. It moves no money, and only shows what it would do:
+
+   ```bash
+   uv run simulator/payment_system.py
+   ```
+
+3. In another terminal, send a test message, then start the program that sends the real ones:
+
+   ```bash
+   cd backend
+   uv run python -m app.messages --test
+   uv run python -m app.messages
+   ```
+
+4. Approve or reject a held payment under **Cases**. The payment system shows it within seconds.
+
+This is what your app gets, with nothing else about the payment or the customer:
+
+```
+POST https://your-address
+webhook-id: msg_019b...
+webhook-timestamp: 1798700000
+webhook-signature: v1,...
+
+{"type":"staff_decision.ready","timestamp":"...","data":{"decision_id":"THE-DECISION-ID"}}
+```
+
+- **A message never allows a payment.** It doesn't say what staff decided, so your app always has to
+  [ask](#ask-what-staff-decided). That way a false, late or repeated message can't release money.
+- Check the signature before you use a message. It follows
+  [Standard Webhooks](https://www.standardwebhooks.com/), which has libraries for many languages.
+  `simulator/payment_system.py` shows how to do it without one.
+- Answer with a status from 200 to 299 within 15 seconds. After anything else, including a redirect,
+  RiskShield tries again for 24 hours: after 10 seconds, then a minute, then with longer and longer
+  pauses of up to 4 hours.
+- The same message can arrive twice, with the same `webhook-id`.
+- If your app asks before the message is sent, no message comes.
+- Still ask now and then, for example every hour. If this program is down, no message comes.
+- Every API key's payments go to this one address.
+- The address and the secret are only in `.env`, so nobody who signs in to the dashboard can see or
+  change them. After a change, start the program again.
 
 ## Stop a customer's payments
 
@@ -479,8 +540,8 @@ cd backend
 uv run python -m app.backup
 ```
 
-It goes in the `backups` folder, which Git ignores. To put one back, stop the API and the alerts
-program, then:
+It goes in the `backups` folder, which Git ignores. To put one back, stop the API and the programs
+for alerts and messages, then:
 
 ```bash
 cd backend
@@ -632,7 +693,7 @@ The API keeps up to 20 database connections open. Requests beyond that wait for 
 | `backend/alembic` | Database migrations |
 | `backend/training` | Trains the risk score. Not part of the app |
 | `frontend` | Dashboard |
-| `simulator` | Made-up traffic |
+| `simulator` | Made-up traffic, and a pretend payment system |
 | `server` | The server's proxy rules, and a check of the whole server setup |
 | `.github` | The checks that GitHub runs |
 | `docs` | Tech stack notes, how to use a server, and how well the risk score works |

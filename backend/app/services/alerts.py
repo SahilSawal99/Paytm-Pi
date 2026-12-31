@@ -6,7 +6,7 @@ Each check gets the time to look from, and saves at most one alert.
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, column, exists, func, select, table
+from sqlalchemy import and_, exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Alert, Case, Customer, Decision, Event, PaymentStop
@@ -177,20 +177,6 @@ async def cases_waiting(session: AsyncSession, now: datetime, hours: int) -> Ale
             "oldest_at": oldest.isoformat(),
         },
     )
-
-
-async def is_running(session: AsyncSession) -> bool:
-    """Whether the program that looks for alerts has this database open. It keeps it open for as
-    long as it runs, so nothing has to be saved every minute only to know this.
-    """
-    connected = table("pg_stat_activity", column("datname"), column("application_name"))
-    query = select(
-        exists().where(
-            connected.c.datname == func.current_database(),
-            connected.c.application_name == PROGRAM,
-        )
-    )
-    return bool(await session.scalar(query))
 
 
 def _payments_between(since: datetime, until: datetime) -> Any:

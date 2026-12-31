@@ -81,6 +81,12 @@ class Case(Base):
             name="answer",
         ),
         Index(None, "status", "created_at"),
+        # Finds what the payment system still has to be told: see messages.py.
+        Index(
+            "ix_cases_not_asked_about",
+            text("COALESCE(resolved_at, decide_by)"),
+            postgresql_where=text("decide_by IS NOT NULL AND answered_at IS NULL"),
+        ),
     )
 
     id: Mapped[UuidPk]
@@ -97,6 +103,19 @@ class Case(Base):
     answered_at: Mapped[datetime | None]
     go_ahead: Mapped[bool | None]
     created_at: Mapped[CreatedAt]
+
+
+class CaseMessage(Base):
+    """Telling the payment system that it can ask about a held payment. Added with the first try."""
+
+    __tablename__ = "case_messages"
+    __table_args__ = (CheckConstraint("tries > 0", name="tries"),)
+
+    case_id: Mapped[UUID] = mapped_column(ForeignKey("cases.id"), primary_key=True)
+    tries: Mapped[int] = mapped_column(server_default=text("1"))
+    next_try_at: Mapped[datetime]
+    # Empty until the payment system has accepted it.
+    sent_at: Mapped[datetime | None]
 
 
 class CaseNote(Base):

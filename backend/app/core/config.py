@@ -1,8 +1,10 @@
+import base64
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Self
+from urllib.parse import urlsplit
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
 
@@ -94,6 +96,51 @@ class AlertSettings(BaseSettings):
         ):
             raise ValueError("must start with https://hooks.slack.com/")
         return url
+
+
+class MessageSettings(BaseSettings):
+    """For the program that tells the payment system when it can ask about a held payment."""
+
+    # Otherwise a mistake would be shown together with the address or the secret.
+    model_config = SettingsConfigDict(**ENV_FILE, hide_input_in_errors=True)
+
+    # Kept in .env and not in the dashboard, so nobody who signs in can make the server send
+    # something to an address of their choice. Empty means that no messages are sent.
+    payment_system_url: SecretStr = SecretStr("")
+    # Signs the messages. The payment system has the same one.
+    payment_system_secret: SecretStr = SecretStr("")
+
+    @field_validator("payment_system_url")
+    @classmethod
+    def is_safe(cls, url: SecretStr) -> SecretStr:
+        if address := url.get_secret_value():
+            try:
+                parts = urlsplit(address)
+                valid = bool(parts.hostname) and (parts.port is None or parts.port > 0)
+            except ValueError:
+                valid = False
+            if not valid or not (
+                parts.scheme == "https"
+                # To try it out on the same computer.
+                or (parts.scheme == "http" and parts.hostname in {"127.0.0.1", "localhost"})
+            ):
+                raise ValueError("must be a web address that starts with https://")
+        return url
+
+    @model_validator(mode="after")
+    def has_a_secret(self) -> Self:
+        if self.payment_system_url.get_secret_value():
+            secret = self.payment_system_secret.get_secret_value()
+            try:
+                key = base64.b64decode(secret.removeprefix("whsec_"), validate=True)
+            except ValueError:
+                key = b""
+            if not secret.startswith("whsec_") or not 24 <= len(key) <= 64:
+                raise ValueError(
+                    "PAYMENT_SYSTEM_SECRET is missing or wrong. Make one with:"
+                    ' echo "whsec_$(openssl rand -base64 32)"'
+                )
+        return self
 
 
 @lru_cache

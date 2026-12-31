@@ -31,10 +31,10 @@ from app.services.alerts import (
     PROGRAM,
     TITLES,
     cases_waiting,
-    is_running,
     kill_switch_used,
     many_payments_stopped,
 )
+from app.services.programs import is_running
 from app.services.time_limit import time_limit
 
 EVERY = timedelta(minutes=1)
@@ -170,7 +170,7 @@ async def check() -> bool:
     engine = create_engine(get_settings().database_url)
     try:
         async with AsyncSession(engine) as session:
-            return await is_running(session)
+            return await is_running(session, PROGRAM)
     finally:
         await engine.dispose()
 

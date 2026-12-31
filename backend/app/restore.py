@@ -241,8 +241,8 @@ async def _check_unused(settings: Settings) -> None:
 
 
 IN_USE = (
-    "The database is in use. Stop the API, the alerts program and anything else connected to it,"
-    " then try again."
+    "The database is in use. Stop the API, the programs beside it and anything else connected to"
+    " it, then try again."
 )
 
 
