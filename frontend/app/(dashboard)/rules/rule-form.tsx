@@ -23,6 +23,7 @@ import {
   NativeSelectOption,
 } from "@/components/ui/native-select";
 import { api } from "@/lib/api";
+import type { Logic } from "@/lib/describe-rule";
 import {
   EVENT_TYPES,
   OPERATORS,
@@ -35,9 +36,11 @@ import type {
   RuleField,
   RuleFields,
   RuleLogic,
+  RuleVersion,
   Unit,
 } from "@/lib/types";
 
+import { RuleHistory } from "./rule-history";
 import { RuleTest } from "./rule-test";
 import { parseValue, UNIT_HELP, valueToInput } from "./rule-values";
 
@@ -77,7 +80,7 @@ function createSchema(unitOf: (field: string) => Unit) {
 type RuleValues = z.infer<ReturnType<typeof createSchema>>;
 
 function initialValues(
-  rule: Rule | undefined,
+  rule: Omit<Rule, "id" | "updated_at"> | undefined,
   fields: RuleField[],
   unitOf: (field: string) => Unit,
 ): RuleValues {
@@ -134,6 +137,7 @@ export function RuleForm({
     getValues,
     setValue,
     setError,
+    clearErrors,
     trigger,
     formState: { errors, isSubmitting },
   } = useForm<RuleValues>({
@@ -144,6 +148,13 @@ export function RuleForm({
   const eventType = useWatch({ control, name: "event_type" });
   const watched = useWatch({ control, name: "conditions" });
   const [outcome, match] = useWatch({ control, name: ["outcome", "match"] });
+
+  const inForm = {
+    event_type: eventType,
+    outcome,
+    match,
+    conditions: watched,
+  };
 
   const fieldsFor = (type: string) =>
     options.fields.filter((field) =>
@@ -174,7 +185,12 @@ export function RuleForm({
     });
   }
 
-  function toLogic(values: RuleValues): RuleLogic {
+  function toLogic(
+    values: Pick<
+      RuleValues,
+      "event_type" | "outcome" | "match" | "conditions"
+    >,
+  ): RuleLogic {
     return {
       event_type: values.event_type,
       outcome: values.outcome,
@@ -186,6 +202,17 @@ export function RuleForm({
         })),
       },
     };
+  }
+
+  /** Everything that decides. The rule keeps its name, its category and whether it's on. */
+  function putInForm(version: RuleVersion) {
+    const old = initialValues(version, options.fields, unitOf);
+    const change = { shouldDirty: true };
+    setValue("event_type", old.event_type, change);
+    setValue("outcome", old.outcome, change);
+    setValue("match", old.match, change);
+    conditions.replace(old.conditions);
+    clearErrors("conditions");
   }
 
   async function onSubmit(values: RuleValues) {
@@ -415,7 +442,7 @@ export function RuleForm({
     </Card>
       <RuleTest
         ruleId={rule?.id}
-        form={{ event_type: eventType, outcome, match, conditions: watched }}
+        form={inForm}
         fields={options.fields}
         // A name isn't needed to test, so only the conditions are checked.
         getLogic={async () =>
@@ -431,6 +458,14 @@ export function RuleForm({
             : undefined
         }
       />
+      {rule && (
+        <RuleHistory
+          ruleId={rule.id}
+          fields={options.fields}
+          inForm={toLogic(inForm) as Logic}
+          onUse={canEdit ? putInForm : undefined}
+        />
+      )}
     </div>
   );
 }

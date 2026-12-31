@@ -7,7 +7,7 @@ import { PageHeader } from "@/components/page-header";
 import { PagedTable } from "@/components/paged-table";
 import { QueryView } from "@/components/query-view";
 import { TableCell, TableHead, TableRow } from "@/components/ui/table";
-import type { AuditEntry, Page } from "@/lib/types";
+import type { AuditEntry, Page, RuleFields } from "@/lib/types";
 import { useApi } from "@/lib/use-api";
 import { useUrlFilters, withQuery } from "@/lib/use-url-filters";
 
@@ -32,6 +32,8 @@ export function AuditView() {
     withQuery("/audit-log", { category, page: filters.get("page") }),
     { list: true },
   );
+
+  const facts = useApi<RuleFields>("/rule-fields");
 
   return (
     <>
@@ -63,7 +65,7 @@ export function AuditView() {
               </TableRow>
             }
             row={(entry) => {
-              const { text, href } = describeEntry(entry);
+              const { text, href } = describeEntry(entry, facts.data?.fields);
               return (
                 <TableRow key={entry.id}>
                   <TableCell>

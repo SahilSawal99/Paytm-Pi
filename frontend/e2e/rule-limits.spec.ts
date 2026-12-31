@@ -106,7 +106,7 @@ test("an admin compares limits for a draft rule and uses one", async ({
   // The other number of the rule. Its first limit is what kept the payments out.
   await page
     .getByLabel("Number to compare")
-    .selectOption("Payment amount, less than ₹8,700");
+    .selectOption("Payment amount: less than ₹8,700");
   await expect(titles(page).first()).toHaveText("less than");
   await expect(line(page, "₹8,700")).toContainText("Current");
 
@@ -117,7 +117,7 @@ test("an admin compares limits for a draft rule and uses one", async ({
   ).toBeVisible();
   await page
     .getByLabel("Number to compare")
-    .selectOption("Payment amount, at least ₹8,650");
+    .selectOption("Payment amount: at least ₹8,650");
   await expect(titles(page).first()).toHaveText("at least");
   await fillOthers(page, "8605");
   await page.getByRole("button", { name: "Compare these" }).click();
@@ -164,7 +164,7 @@ test("an analyst compares limits for a saved rule", async ({ page }) => {
   });
   await page.getByRole("button", { name: "Compare limits" }).click();
   await expect(compared(page)).toContainText(
-    "Payment amount, at least ₹50,000",
+    "Payment amount: at least ₹50,000",
   );
   await expect(compared(page).getByRole("row")).toHaveCount(8);
   await expect(line(page, "₹1,00,000")).toBeVisible();

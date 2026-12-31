@@ -57,14 +57,14 @@ export type Comparison = {
 export const hasLimit = ({ op }: ConditionInput) =>
   ["lt", "lte", "gt", "gte"].includes(op);
 
-/** Such as "Payment amount, at least ₹20,000". */
-export function describeCondition(
+/** Such as "Payment amount: at least ₹20,000". Without the amount while it's a mistake. */
+export function describeInput(
   { op, value }: ConditionInput,
   { label, unit }: RuleField,
 ): string {
   const parsed = parseValue(value, unit);
   const limit = parsed === null ? "" : ` ${formatValue(parsed, unit)}`;
-  return `${label}, ${OPERATORS[op as Operator]}${limit}`;
+  return `${label}: ${OPERATORS[op as Operator]}${limit}`;
 }
 
 export function LimitComparison({

@@ -19,8 +19,8 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { api } from "@/lib/api";
-import { formatValue } from "@/lib/format";
-import { EVENT_TYPES, OPERATORS, RULE_CATEGORIES } from "@/lib/labels";
+import { conditionsOf, describeCondition } from "@/lib/describe-rule";
+import { EVENT_TYPES, RULE_CATEGORIES } from "@/lib/labels";
 import type { Rule, RuleField, RuleFields } from "@/lib/types";
 import { useApi } from "@/lib/use-api";
 
@@ -130,7 +130,7 @@ function ConditionSummary({
   rule: Rule;
   fields: RuleField[];
 }) {
-  const conditions = rule.condition.all ?? rule.condition.any ?? [];
+  const conditions = conditionsOf(rule.condition);
   return (
     <>
       {conditions.length > 1 && (
@@ -139,16 +139,9 @@ function ConditionSummary({
         </p>
       )}
       <ul>
-        {conditions.map((condition, index) => {
-          const field = fields.find(({ name }) => name === condition.field);
-          return (
-            <li key={index}>
-              {field?.label ?? condition.field}:{" "}
-              {field?.unit !== "yes_no" && `${OPERATORS[condition.op]} `}
-              {formatValue(condition.value, field?.unit ?? "count")}
-            </li>
-          );
-        })}
+        {conditions.map((condition, index) => (
+          <li key={index}>{describeCondition(condition, fields)}</li>
+        ))}
       </ul>
     </>
   );

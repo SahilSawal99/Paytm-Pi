@@ -1,3 +1,4 @@
+import { describeChanges, type RuleContent } from "@/lib/describe-rule";
 import {
   accountPath,
   devicePath,
@@ -5,23 +6,14 @@ import {
   formatDateTime,
   formatPaise,
 } from "@/lib/format";
-import type { AuditEntry } from "@/lib/types";
-
-const CHANGED: Record<string, string> = {
-  name: "name",
-  category: "category",
-  event_type: "event type",
-  condition: "conditions",
-  outcome: "decision",
-};
+import type { AuditEntry, RuleField } from "@/lib/types";
 
 /** One readable sentence per entry, and where to look at the thing it's about. */
-export function describeEntry({
-  action,
-  actor,
-  details,
-  target_id,
-}: AuditEntry): {
+export function describeEntry(
+  { action, actor, details, target_id }: AuditEntry,
+  /** To name the facts that rules use. Undefined while they're loading. */
+  fields?: RuleField[],
+): {
   text: string;
   href?: string;
 } {
@@ -87,7 +79,7 @@ export function describeEntry({
       return { text: `Created rule “${details.name}”`, ...rule };
     case "rule.updated":
       return {
-        text: `Edited rule “${details.name}”: ${changedParts(details)}`,
+        text: `Edited rule “${details.name}”${changesOf(details, fields)}`,
         ...rule,
       };
     case "rule.enabled":
@@ -157,11 +149,15 @@ export function describeEntry({
   }
 }
 
-function changedParts(details: AuditEntry["details"]): string {
-  const before = (details.before ?? {}) as Record<string, unknown>;
-  const after = (details.after ?? {}) as Record<string, unknown>;
-  return Object.keys(CHANGED)
-    .filter((key) => JSON.stringify(before[key]) !== JSON.stringify(after[key]))
-    .map((key) => CHANGED[key])
-    .join(", ");
+function changesOf(
+  { before, after }: AuditEntry["details"],
+  fields?: RuleField[],
+): string {
+  if (!fields) return "";
+  const changes = describeChanges(
+    before as RuleContent,
+    after as RuleContent,
+    fields,
+  );
+  return `. ${changes.join("; ")}`;
 }

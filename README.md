@@ -129,9 +129,9 @@ rule has checked the past payments, so tests of a rule leave them out.
 | Alerts | What needed someone's attention, and whether Slack got it |
 | Accounts | Money in and out of each account, who it came from and went to, mule reviews, and stopping a customer's payments |
 | Devices | Who used a device, which of their payments were fraud, and marking it as used for fraud |
-| Rules | Admins create, edit and turn rules on or off. Everyone can read them, [test them](#test-a-rule-before-turning-it-on) and [compare limits](#compare-limits) |
+| Rules | Admins create, edit and turn rules on or off. Everyone can read them, [test them](#test-a-rule-before-turning-it-on), [compare limits](#compare-limits) and see [what a change did](#see-what-a-change-really-did) |
 | Results | Fraud stopped and missed, genuine payments stopped, how each rule did, decision time |
-| Audit log | Sign-ins, rule changes, case, account and device actions, and verdicts. Admins only |
+| Audit log | Sign-ins, exactly what changed in a rule, case, account and device actions, and verdicts. Admins only |
 
 ## Test a rule before turning it on
 
@@ -177,6 +177,22 @@ many genuine payments and cases the extra fraud is worth is for people to decide
 
 Seven limits on 250,000 payments took less than a second on a laptop. Tests and comparisons that
 take longer than 10 seconds are stopped, so that they don't slow down payment decisions for long.
+
+### See what a change really did
+
+Under **History**, a rule's page lists every version of the rule: what changed, who changed it and
+when, how long it was on, and how many of the payments it matched were fraud or genuine. Turning a
+rule on or off makes a new version too.
+
+If a change turned out badly, admins can choose **Use this version** to put an earlier one in the
+form. It counts once the rule is saved. That makes a new version, so nothing disappears from the
+history. The rule keeps its name and its category, and stays on or off.
+
+- The figures are only about payments that a version matched. For fraud that it missed, compare
+  limits or open **Results**.
+- Versions were on at different times, so a difference can come from the payments and not from the
+  change.
+- Payments count for the version that decided on them, even if their verdict came later.
 
 ## Ask for a decision yourself
 

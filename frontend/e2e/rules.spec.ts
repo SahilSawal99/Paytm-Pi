@@ -60,7 +60,9 @@ test("an admin creates, edits and turns off a rule that really decides", async (
   await page.getByRole("link", { name: "Audit log" }).click();
   await page.getByLabel("Show").selectOption("rule");
   await expect(page.getByText(`Created rule “${name}”`)).toBeVisible();
-  await expect(page.getByText(`Edited rule “${name}”: decision`)).toBeVisible();
+  await expect(
+    page.getByText(`Edited rule “${name}”. Decision: Block → Hold`),
+  ).toBeVisible();
   await expect(page.getByText(`Turned off rule “${name}”`)).toBeVisible();
 });
 

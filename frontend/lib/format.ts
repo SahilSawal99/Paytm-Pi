@@ -50,14 +50,17 @@ export const formatDateTime = (iso: string) => dateTime.format(new Date(iso));
 export const formatTime = (iso: string) => time.format(new Date(iso));
 
 /** Rounded down, so there is never less time than it says. */
-export function formatTimeLeft(milliseconds: number): string {
+export const formatTimeLeft = (milliseconds: number) =>
+  `${formatDuration(milliseconds)} left`;
+
+export function formatDuration(milliseconds: number): string {
   const minutes = Math.floor(milliseconds / 60_000);
-  if (minutes < 1) return "Less than a minute left";
-  if (minutes < 120) return `${formatCount(minutes, "minute")} left`;
+  if (minutes < 1) return "Less than a minute";
+  if (minutes < 120) return formatCount(minutes, "minute");
   const hours = Math.floor(minutes / 60);
   return hours < 48
-    ? `${hours} hours left`
-    : `${Math.floor(hours / 24)} days left`;
+    ? `${hours} hours`
+    : `${formatNumber(Math.floor(hours / 24))} days`;
 }
 
 export function formatValue(value: number, unit: Unit): string {

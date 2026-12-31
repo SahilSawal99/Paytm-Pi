@@ -335,6 +335,21 @@ export type Rule = {
   updated_at: string;
 };
 
+/** A rule as it was from one change to the next. */
+export type RuleVersion = Omit<Rule, "id" | "updated_at"> & {
+  /** Empty for the rules that RiskShield started with. */
+  changed_by: string | null;
+  /** The earlier version that this one went back to. */
+  same_as: number | null;
+  /** Empty if it was off. */
+  on_seconds: number | null;
+  matched: number;
+  /** Only for payments. */
+  fraud: number | null;
+  genuine: number | null;
+  waiting: number | null;
+};
+
 export type RuleField = {
   name: string;
   label: string;

@@ -44,7 +44,7 @@ import type {
 
 import {
   type Comparison,
-  describeCondition,
+  describeInput,
   hasLimit,
   LimitComparison,
   OTHER_LIMITS,
@@ -259,7 +259,7 @@ export function RuleTest({
                 choices={Object.fromEntries(
                   choices.map(({ condition, index }) => [
                     index,
-                    describeCondition(condition, fieldOf(condition)),
+                    describeInput(condition, fieldOf(condition)),
                   ]),
                 )}
                 picked={String(picked)}
