@@ -93,6 +93,8 @@ Now open <http://localhost:3000>. After a restart of your computer, run
    on it. Compare the payment with what is usual for the customer, add a note, then approve or
    reject it. If "Several extra checks not passed" is among the reasons, there is a link to those
    checks.
+   To see approved payments go out, add `--wait` when you start the simulator. It then keeps
+   running, asks what you decided, and shows which payments it would send now.
 6. Open **Accounts** and choose "Payments stopped" to find the customer with the stolen phone.
    Open the account to see their stop, and allow payments again.
 7. Open **Devices**. The two at the top, with more than one victim, are the thieves'. Open one to see
@@ -277,6 +279,9 @@ To try it with a pretend payment system:
    ```
 
 4. Approve or reject a held payment under **Cases**. The payment system shows it within seconds.
+
+`uv run simulator/run.py --wait` can take its place. It listens at the same address, and also shows
+the amount and the customer, because it made the payments.
 
 This is what your app gets, with nothing else about the payment or the customer:
 
@@ -562,6 +567,10 @@ version of RiskShield is brought up to date.
 - Customers who stopped their payments since the backup can pay again. You are warned before you
   agree, and get a list of them afterwards, so you can stop their payments again. Customers whose
   payments were allowed again since the backup are stopped again, and aren't listed.
+- RiskShield forgets what it told your payment system since the backup. If it is asked again about a
+  payment that staff had approved by then, it can say yes again. So your payment system has to
+  remember which payments it has sent, and never send one twice. About payments it held after the
+  backup, RiskShield now answers 404: don't send those.
 - Everyone has to sign in again.
 - For up to 24 hours, PostgreSQL does the counting that Redis normally does.
 - The file isn't encrypted. It holds customer activity and password hashes, so keep it private,
@@ -621,8 +630,8 @@ version of RiskShield is brought up to date.
 ## Put it on a server
 
 [docs/server.md](docs/server.md) explains how to run everything on one Linux server, with HTTPS,
-daily backups, alerts and limits for each IP address. To try that setup on your own computer, on spare
-ports and with made-up passwords:
+daily backups, alerts, messages to your payment system and limits for each IP address. To try that
+setup on your own computer, on spare ports and with made-up passwords:
 
 ```bash
 uv run server/check/check.py

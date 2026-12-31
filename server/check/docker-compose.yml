@@ -19,8 +19,8 @@ services:
     networks: [front]
 
   alerts:
-    environment: { SSL_CERT_FILE: /slack/authority.pem }
-    volumes: ["${CHECK_FOLDER}/slack:/slack:ro"]
+    environment: { SSL_CERT_FILE: /authority/authority.pem }
+    volumes: ["${CHECK_FOLDER}/authority:/authority:ro"]
     depends_on: [slack]
 
   # Stands in for Slack, at the real one's address.
@@ -28,9 +28,30 @@ services:
     image: python:3.13-slim-trixie
     command: ["python", "-u", "/slack.py"]
     environment: { WEBHOOK_PATH: "${WEBHOOK_PATH}" }
-    volumes: ["./server/check/slack.py:/slack.py:ro", "${CHECK_FOLDER}/slack:/slack:ro"]
+    volumes: ["./server/check/slack.py:/slack.py:ro", "${CHECK_FOLDER}/authority:/authority:ro"]
     networks:
       outside: { aliases: [hooks.slack.com] }
+
+  messages:
+    environment: { SSL_CERT_FILE: /authority/authority.pem }
+    volumes: ["${CHECK_FOLDER}/authority:/authority:ro"]
+    depends_on: [payments]
+
+  # Stands in for the payment system. It uses the API's image, which has what it needs.
+  payments:
+    build: { context: backend, target: api }
+    command: ["python", "-u", "/check/payments.py"]
+    environment:
+      SEED_API_KEY: ${SEED_API_KEY}
+      PAYMENT_SYSTEM_SECRET: ${PAYMENT_SYSTEM_SECRET}
+    volumes:
+      - ./server/check/payments.py:/check/payments.py:ro
+      - ./simulator/payment_system.py:/check/payment_system.py:ro
+      - ${CHECK_FOLDER}/authority:/authority:ro
+    networks:
+      # To ask the API.
+      front:
+      outside: { aliases: [pay.example.com] }
 
   # Stands in for Cloudflare R2.
   storage:

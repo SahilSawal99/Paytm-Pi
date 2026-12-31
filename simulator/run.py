@@ -7,6 +7,7 @@
     uv run simulator/run.py                   about 50 seconds of traffic
     uv run simulator/run.py --normal 1000 --attacks 24 --rate 25
     uv run simulator/run.py --no-reports      leave it to you to say what was fraud
+    uv run simulator/run.py --wait            then release the held payments that staff approve
 
 Everything goes through the real POST /v1/decisions, so what you see is what the rules do. If the
 answer is an extra check, POST /v1/check-results says how it ended. A customer whose phone was
@@ -16,18 +17,26 @@ with POST /v1/reports, most of them only at the end.
 
 import argparse
 import asyncio
-import os
 import random
 import re
 import sys
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 import httpx
+from payment_system import (
+    ENV_FILE,
+    PORT,
+    PaymentSystem,
+    asker,
+    listening,
+    read_secret,
+    read_setting,
+    server_for,
+)
 
 # Customers that `python -m app.seed` creates, each with a device they have used for weeks, and
 # past payments to their grocer, a friend and their landlord.
@@ -38,8 +47,6 @@ BUYERS = 10
 # The ones before them are robbed by thieves who can't pass an extra check, and do nothing else.
 # Their payments are then held for a day, which would look like mistakes in later runs.
 TARGETS = 10
-
-ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
 
 
 @dataclass
@@ -579,6 +586,7 @@ class Payment:
     went_ahead: bool
     # Sent after the customer had stopped their payments.
     after_stop: bool = False
+    customer: str = ""
 
 
 def payments(stories: list[Story]) -> list[Payment]:
@@ -595,7 +603,17 @@ def payments(stories: list[Story]) -> list[Payment]:
                 after_stop = True
             elif event.type == "payment":
                 amount = event.fields["amount_paise"]
-                found.append(Payment(decision_id, amount, outcome, fraud, went_ahead, after_stop))
+                found.append(
+                    Payment(
+                        decision_id,
+                        amount,
+                        outcome,
+                        fraud,
+                        went_ahead,
+                        after_stop,
+                        event.customer,
+                    )
+                )
     return found
 
 
@@ -678,18 +696,54 @@ The fraud in this run wasn't reported, so Results counts what got through as gen
 noticed the devices that were used for several stolen accounts."""
 
 
+# --- Waiting for staff ---
+
+# How often to ask about each held payment, in seconds. Messages save most of the asking.
+ASK_EVERY = 10
+ASK_EVERY_WITH_MESSAGES = 60
+
+
+def wait_for_staff(
+    stories: list[Story], ask: Callable[[str], dict[str, Any]], secret: str, port: int = PORT
+) -> None:
+    """Keep the money of held payments, and release what staff approve."""
+    held = [paid for paid in payments(stories) if paid.outcome == "hold"]
+    names = {paid.decision_id: f"{rupees(paid.amount_paise)} from {paid.customer}" for paid in held}
+    system = PaymentSystem(secret, ask, names)
+    print(f"\nHeld until staff decide: {total_text(held)}.")
+    if not held:
+        return
+    print("Approve or reject them under Cases. Press Ctrl+C to stop waiting.")
+    server = None
+    if secret:
+        try:
+            server = server_for(system, port)
+        except OSError:
+            print(f"Something else uses port {port}, so this can't hear messages.")
+    try:
+        if server:
+            print(f"Listening for messages at http://127.0.0.1:{server.server_port}")
+            with listening(server):
+                system.wait_for_staff(ASK_EVERY_WITH_MESSAGES)
+        else:
+            system.wait_for_staff(ASK_EVERY)
+    finally:
+        # Also after Ctrl+C.
+        sent = [paid for paid in held if paid.decision_id in system.paid]
+        waiting = [paid for paid in held if paid.decision_id in system.waiting]
+        stays = [paid for paid in held if paid not in sent + waiting]
+        print(f"\nReleased: {total_text(sent)}. Not sent: {total_text(stays)}.")
+        if waiting:
+            print(f"Still waiting: {total_text(waiting)}.")
+
+
 def read_api_key() -> str:
-    if key := os.environ.get("SEED_API_KEY"):
+    if key := read_setting("SEED_API_KEY"):
         return key
-    if ENV_FILE.exists():
-        for line in ENV_FILE.read_text().splitlines():
-            name, _, value = line.partition("=")
-            if name.strip() == "SEED_API_KEY" and value.strip():
-                return value.strip()
     raise SimulatorError(f"SEED_API_KEY is missing. Add it to {ENV_FILE}.")
 
 
-async def run(args: argparse.Namespace) -> None:
+async def run(args: argparse.Namespace) -> list[Story]:
     rng = random.Random(args.seed)  # noqa: S311  # made-up traffic, not a secret
     stories = plan(rng, args.normal, args.attacks, reports=args.reports)
     api_key, reported = read_api_key(), False
@@ -704,6 +758,7 @@ async def run(args: argparse.Namespace) -> None:
             if any(story.outcomes for story in stories):
                 print(summary(stories))
                 print(expected_text(stories) if reported else NOT_REPORTED)
+    return stories
 
 
 def whole_number(low: int, high: int) -> Callable[[str], int]:
@@ -734,9 +789,17 @@ def main() -> None:
         action="store_false",
         help="don't say which payments were fraud, so you can judge them yourself",
     )
+    parser.add_argument(
+        "--wait",
+        action="store_true",
+        help="at the end, wait for staff and release the held payments that they approve",
+    )
     parser.add_argument("--url", default="http://127.0.0.1:8000")
+    args = parser.parse_args()
     try:
-        asyncio.run(run(parser.parse_args()))
+        stories = asyncio.run(run(args))
+        if args.wait:
+            wait_for_staff(stories, asker(args.url, read_api_key()), read_secret())
     except SimulatorError as error:
         sys.exit(str(error))
     except KeyboardInterrupt:

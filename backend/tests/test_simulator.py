@@ -2,10 +2,14 @@
 extra check. Of the honest customers, only those with a rent deposit are stopped."""
 
 import importlib.util
+import json
 import random
 import re
+import socket
 import sys
+import time
 from pathlib import Path
+from threading import Thread
 from types import ModuleType
 from typing import Any
 from uuid import uuid4
@@ -20,7 +24,9 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from app.models import Customer
 from app.rules.counters import COUNTING_SINCE_KEY
 from app.seed import DEMO_CUSTOMERS, demo_payments, demo_rent
+from app.services.messages import signed_headers
 from tests.conftest import API_KEY
+from tests.test_messages import SECRET
 
 SCRIPT = Path(__file__).resolve().parents[2] / "simulator" / "run.py"
 
@@ -388,6 +394,145 @@ def test_what_the_stop_saved_is_added_up(simulator: ModuleType) -> None:
     )
     assert "stolen phone" not in simulator.summary([story(0)])
     assert simulator.describe(events[1], {}).split()[:2] == ["victim_1", "The"]
+
+
+# --- Waiting for staff ---
+
+
+class Staff:
+    """Decide on held payments after they were asked about once."""
+
+    def __init__(self, **decisions: tuple[str, bool]) -> None:
+        self.decisions = decisions
+        self.asked: list[str] = []
+        self.ready = False
+
+    def __call__(self, decision_id: str) -> dict[str, Any]:
+        self.asked.append(decision_id)
+        waiting = not self.ready and self.asked.count(decision_id) == 1
+        status, go_ahead = ("waiting", False) if waiting else self.decisions[decision_id]
+        return {"decision_id": decision_id, "status": status, "go_ahead": go_ahead}
+
+
+def held_payments(simulator: ModuleType) -> list[Any]:
+    """Three that are held, and one of each kind that nobody has to wait for."""
+    amounts = {"a": 25_000, "b": 30_000, "c": 40_000, "allowed": 10, "blocked": 20}
+    outcomes = {"allowed": "allow", "blocked": "block"}
+    return [
+        simulator.Story(
+            [simulator.payment(f"cust_{name}", "dev", amount)],
+            outcomes=[outcome := outcomes.get(name, "hold")],
+            decision_ids=[name],
+            went_ahead=[outcome == "allow"],
+        )
+        for name, amount in amounts.items()
+    ]
+
+
+DECISIONS = {"a": ("approved", True), "b": ("rejected", False), "c": ("approved", False)}
+RELEASED = "Released: 1 payment, ₹25,000. Not sent: 2 payments, ₹70,000."
+
+
+def test_waiting_releases_only_what_may_go_ahead(
+    simulator: ModuleType, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(simulator, "ASK_EVERY", 0.01)
+    staff = Staff(**DECISIONS)
+    simulator.wait_for_staff(held_payments(simulator), staff, "")
+    # Nobody asks about the others, or again after an answer.
+    assert staff.asked == ["a", "b", "c"] * 2
+    shown = capsys.readouterr().out
+    assert "Held until staff decide: 3 payments, ₹95,000." in shown
+    assert shown.count("₹25,000 from cust_a: approved, so the money would be sent now") == 1
+    assert shown.count("₹30,000 from cust_b: rejected, so the money stays") == 1
+    assert shown.count("₹40,000 from cust_c: approved, so the money stays") == 1
+    assert "waiting, so" not in shown
+    assert shown.endswith(f"\n{RELEASED}\n")
+    assert "messages" not in shown
+
+
+def test_a_message_ends_the_waiting_early(
+    simulator: ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    staff = Staff(**DECISIONS)
+    waiting = Thread(
+        target=simulator.wait_for_staff,
+        args=(held_payments(simulator), staff, SECRET),
+        kwargs={"port": 0},
+        daemon=True,
+    )
+    waiting.start()
+    shown = ""
+    began = time.monotonic()
+    while len(staff.asked) < 3 or "Listening" not in shown:
+        assert time.monotonic() - began < 5
+        shown += capsys.readouterr().out
+        time.sleep(0.01)
+    # It would ask by itself only after a minute.
+    time.sleep(0.4)
+    assert len(staff.asked) == 3
+    [address] = re.findall(r"Listening for messages at (\S+)", shown)
+    staff.ready = True
+    for decision_id in ("c", "a", "a", "b"):
+        body = json.dumps(
+            {"type": "staff_decision.ready", "data": {"decision_id": decision_id}}
+        ).encode()
+        headers = signed_headers(SECRET, f"msg_{decision_id}", int(time.time()), body)
+        assert httpx.post(address, content=body, headers=headers).status_code == 204
+    waiting.join(5)
+    assert not waiting.is_alive()
+    shown += capsys.readouterr().out
+    assert shown.count("₹25,000 from cust_a: approved, so the money would be sent now") == 1
+    assert shown.count("₹25,000 from cust_a: sent already, so nothing to do") == 1
+    assert shown.endswith(f"\n{RELEASED}\n")
+
+
+def test_waiting_goes_on_without_messages_and_while_riskshield_is_down(
+    simulator: ModuleType, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(simulator, "ASK_EVERY", 0.01)
+    staff, tries = Staff(**DECISIONS), 0
+
+    def ask(decision_id: str) -> dict[str, Any]:
+        nonlocal tries
+        tries += 1
+        if tries < 5:
+            raise httpx.ConnectError("down")
+        return staff(decision_id)
+
+    with socket.create_server(("127.0.0.1", 0)) as taken:
+        port = taken.getsockname()[1]
+        simulator.wait_for_staff(held_payments(simulator), ask, SECRET, port=port)
+    shown = capsys.readouterr().out
+    assert f"Something else uses port {port}, so this can't hear messages." in shown
+    assert shown.count("Can't ask RiskShield, trying again. ConnectError") == 1
+    assert shown.endswith(f"\n{RELEASED}\n")
+
+
+def test_stopping_early_shows_what_is_still_held(
+    simulator: ModuleType, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(simulator, "ASK_EVERY", 0.01)
+    staff = Staff(**DECISIONS)
+
+    def ask(decision_id: str) -> dict[str, Any]:
+        if staff.asked.count("a") == 2:
+            raise KeyboardInterrupt
+        return staff(decision_id)
+
+    with pytest.raises(KeyboardInterrupt):
+        simulator.wait_for_staff(held_payments(simulator), ask, "")
+    assert capsys.readouterr().out.endswith(
+        "\nReleased: 1 payment, ₹25,000. Not sent: 0 payments, ₹0.\n"
+        "Still waiting: 2 payments, ₹70,000.\n"
+    )
+
+
+def test_there_may_be_nothing_to_wait_for(
+    simulator: ModuleType, capsys: pytest.CaptureFixture[str]
+) -> None:
+    simulator.wait_for_staff(held_payments(simulator)[3:], Staff(), SECRET)
+    assert capsys.readouterr().out == "\nHeld until staff decide: 0 payments, ₹0.\n"
 
 
 def test_there_is_one_stolen_phone_for_every_16_attacks(simulator: ModuleType) -> None:

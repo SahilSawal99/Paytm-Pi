@@ -22,7 +22,7 @@ class Slack(BaseHTTPRequestHandler):
 
 def main() -> None:
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    context.load_cert_chain("/slack/certificate.pem")
+    context.load_cert_chain("/authority/slack.pem")
     server = HTTPServer(("", 443), Slack)
     server.socket = context.wrap_socket(server.socket, server_side=True)
     server.serve_forever()

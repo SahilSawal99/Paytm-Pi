@@ -131,6 +131,24 @@ services:
       start_period: 1m
       start_interval: 2s
 
+  # Tells the payment system when it can ask what staff decided about a held payment.
+  messages:
+    <<: *api
+    command: ["python", "-m", "app.messages"]
+    environment:
+      <<: *settings
+      PAYMENT_SYSTEM_URL: ${PAYMENT_SYSTEM_URL-}
+      PAYMENT_SYSTEM_SECRET: ${PAYMENT_SYSTEM_SECRET-}
+    networks: [data, outside]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.messages", "--check"]
+      interval: 5m
+      timeout: 30s
+      start_period: 1m
+      start_interval: 2s
+
   backup:
     <<: *service
     build: { context: backend, target: backup }
@@ -195,7 +213,7 @@ networks:
   front:
   # The databases can't be reached from the proxy or the dashboard, and can't reach the internet.
   data: { internal: true }
-  # Only so that backups can be copied elsewhere, and alerts sent.
+  # Only so that backups can be copied elsewhere, and alerts and messages sent.
   outside:
 
 volumes:

@@ -12,6 +12,7 @@ Builds and starts everything in docker-compose.server.yml under another name, on
 
 import argparse
 import asyncio
+import base64
 import importlib.util
 import json
 import os
@@ -89,6 +90,8 @@ class Server:
             "CHECK_FOLDER": str(self.folder),
             "SLACK_WEBHOOK_URL": f"https://hooks.slack.com{webhook}",
             "WEBHOOK_PATH": webhook,
+            "PAYMENT_SYSTEM_URL": "https://pay.example.com/riskshield",
+            "PAYMENT_SYSTEM_SECRET": f"whsec_{base64.b64encode(secrets.token_bytes(32)).decode()}",
             "BACKUP_FOLDER": str(self.folder / "backups"),
             "BACKUP_BUCKET": "riskshield",
             "BACKUP_ENDPOINT": "http://storage:9000",
@@ -157,6 +160,7 @@ def trust_only_the_test_authority() -> ssl.SSLContext:
 
 
 def load_simulator() -> ModuleType:
+    sys.path.append(str(ROOT / "simulator"))
     spec = importlib.util.spec_from_file_location("simulator_run", ROOT / "simulator" / "run.py")
     if not spec or not spec.loader:
         raise RuntimeError("The simulator is missing.")
@@ -220,7 +224,7 @@ async def check_front_door(client: httpx.AsyncClient, server: Server, report: Re
     report("only the proxy can be reached from outside", services == {"proxy"}, published)
     users = {
         name: server.compose("exec", "-T", name, "id", "-u").strip()
-        for name in ("api", "web", "alerts", "backup")
+        for name in ("api", "web", "alerts", "messages", "backup")
     }
     report("our code doesn't run as root", "0" not in users.values(), users)
 
@@ -403,7 +407,16 @@ async def check_alerts(client: httpx.AsyncClient, server: Server, report: Report
 
 
 async def check_held_payment(client: httpx.AsyncClient, server: Server, report: Report) -> None:
-    """The payment system asks before and after staff approve it."""
+    """The payment system asks by itself, and also when it is told that staff approved it."""
+
+    def said() -> str:
+        return server.compose("logs", "--no-log-prefix", "payments")
+
+    test = ["exec", "-T", "messages", "python", "-m", "app.messages", "--test"]
+    told = server.compose(*test, check=False)
+    works = "accepted it" in told and "a message of the type test" in said()
+    report("a test message reaches the payment system", works, (told, said()))
+
     key = {"X-API-Key": server.settings["SEED_API_KEY"]}
     payment = {
         **decision("cust_held"),
@@ -424,9 +437,15 @@ async def check_held_payment(client: httpx.AsyncClient, server: Server, report: 
 
     found = (await client.get(f"/api/transactions/{question['decision_id']}")).json()
     await client.post(f"/api/cases/{found['case']['id']}/approve")
+    paid = f"{question['decision_id']}: approved, so the money would be sent now"
+    for _ in range(20):
+        if paid in said():
+            break
+        await asyncio.sleep(0.5)
+    report("it is told when staff approve it, asks, and hears yes", said().count(paid) == 1, said())
     after = (await client.post("/v1/staff-decisions", json=question, headers=key)).json()
     works = after["status"] == "approved" and after["go_ahead"]
-    report("the payment system hears that staff approved it", works, after)
+    report("asking again gives the same answer", works, after)
 
 
 async def flood(
@@ -507,7 +526,8 @@ def check_backups(server: Server, report: Report) -> None:
     contents = (
         "SELECT count(*), max(received_at), (SELECT count(*) FROM payment_reviews),"
         " (SELECT count(*) FROM payment_stops), (SELECT count(*) FROM extra_checks),"
-        " (SELECT count(*) FROM device_reviews) FROM events"
+        " (SELECT count(*) FROM device_reviews), (SELECT count(sent_at) FROM case_messages)"
+        " FROM events"
     )
     before = server.sql(contents)
     server.compose("exec", "-T", "backup", "python", "-m", "app.backup")
@@ -531,14 +551,15 @@ def check_backups(server: Server, report: Report) -> None:
 
     server.sql("UPDATE users SET is_active = false WHERE role = 'analyst'")
     server.sql("UPDATE api_keys SET is_active = false WHERE name = 'check'")
-    server.sql("DELETE FROM transfers; DELETE FROM case_notes; DELETE FROM cases")
+    server.sql("DELETE FROM transfers; DELETE FROM case_notes; DELETE FROM case_messages")
+    server.sql("DELETE FROM cases")
     server.sql("DELETE FROM payment_reviews; DELETE FROM payment_stops; DELETE FROM extra_checks")
     server.sql("DELETE FROM decisions; DELETE FROM events; DELETE FROM device_reviews")
     restore = ["run", "--rm", "-T", "backup", "python", "-m", "app.restore"]
     refused = server.compose(*restore, "--yes", f"/app/backups/{newest.name}", check=False)
     report("a restore is refused while the API runs", "Stop the API" in refused, refused)
 
-    server.compose("stop", "api", "alerts")
+    server.compose("stop", "api", "alerts", "messages")
     # As on a new server, where only the copy elsewhere is left.
     newest.unlink()
     server.compose(
@@ -548,7 +569,7 @@ def check_backups(server: Server, report: Report) -> None:
     after = server.sql(contents)
     works = before == after
     report(
-        "lost events, verdicts, stops, check results and device marks are back",
+        "lost events, verdicts, stops, check results, device marks and messages are back",
         works,
         (before, after),
     )
@@ -630,12 +651,12 @@ def main() -> None:
         # As docs/server.md says. On a Mac, Docker takes care of it.
         os.chown(folder / "backups", 1000, 1000)
     (folder / "storage" / "riskshield").mkdir(parents=True)
-    (folder / "slack").mkdir()
+    (folder / "authority").mkdir()
     authority = trustme.CA()
-    authority.cert_pem.write_to_path(folder / "slack" / "authority.pem")
-    authority.issue_cert("hooks.slack.com").private_key_and_cert_chain_pem.write_to_path(
-        folder / "slack" / "certificate.pem"
-    )
+    authority.cert_pem.write_to_path(folder / "authority" / "authority.pem")
+    for name, address in (("slack", "hooks.slack.com"), ("payments", "pay.example.com")):
+        certificate = authority.issue_cert(address).private_key_and_cert_chain_pem
+        certificate.write_to_path(folder / "authority" / f"{name}.pem")
     server, report = Server(folder), Report()
     print("Building. The first time takes a few minutes.")
     try:

@@ -1,7 +1,7 @@
 # Put RiskShield on a server
 
-Everything runs on one Linux server: the dashboard, the API, both databases, HTTPS, daily backups
-and alerts. Use made-up data only, as on your own computer.
+Everything runs on one Linux server: the dashboard, the API, both databases, HTTPS, daily backups,
+alerts, and messages to your payment system. Use made-up data only, as on your own computer.
 
 ## What you need
 
@@ -103,6 +103,21 @@ found. To get them in Slack too:
 3. Run `docker compose up --detach --wait`.
 4. Send a test message: `docker compose exec alerts python -m app.alerts --test`
 
+## Tell your payment system when to ask
+
+Your payment system can always ask what staff decided about a held payment. The README explains
+[how to ask, and what the messages are](../README.md#ask-what-staff-decided). To send the messages
+from here:
+
+1. Make a secret with `echo "whsec_$(openssl rand -base64 32)"`, and give your payment system the
+   same one.
+2. Put it in `.env` after `PAYMENT_SYSTEM_SECRET=`, and your payment system's address after
+   `PAYMENT_SYSTEM_URL=`. The address has to start with `https://`.
+3. Run `docker compose up --detach --wait`.
+4. Send a test message: `docker compose exec messages python -m app.messages --test`
+
+`docker compose logs messages` shows when messages were sent and what went wrong.
+
 ## Look after it
 
 Run these on the server, in the `riskshield` folder:
@@ -123,13 +138,14 @@ by itself.
 
 **Nobody is told when the server breaks.** Alerts are about payments. If RiskShield is down, they
 stop too. Look at `docker compose ps` now and then. `backup` turns "unhealthy" when there has been
-no complete backup for 26 hours, and `alerts` when nothing is looking for alerts. A free uptime
-service can watch `https://your-domain/health` for the rest.
+no complete backup for 26 hours, `alerts` when nothing is looking for alerts, and `messages` when
+nothing is sending messages. A free uptime service can watch `https://your-domain/health` for the
+rest.
 
 ## Restore a backup
 
 ```bash
-docker compose stop api alerts
+docker compose stop api alerts messages
 docker compose run --rm backup python -m app.restore /app/backups/FILE.dump
 docker compose up --detach --wait
 ```
@@ -137,6 +153,10 @@ docker compose up --detach --wait
 It shows what is in the backup and what is there now, and asks before it changes anything. It also
 warns you about customers who stopped their payments since the backup, and lists them at the end.
 The staff, their passwords and the API keys stay as they are now.
+
+RiskShield forgets which answers it gave your payment system since the backup, so it may tell it to
+ask about the same payment again, and say yes again. Your payment system has to
+[remember what it has sent](../README.md#back-up-and-restore).
 
 On a new server, start RiskShield with your saved `.env`, then fetch the copies before restoring:
 

@@ -8,7 +8,7 @@
 
 For each message it checks who sent it, asks POST /v1/staff-decisions what staff decided, and shows
 whether it would send the money. It moves no money, and forgets everything when you stop it. A real
-one has to remember what it paid.
+one has to remember what it paid. `uv run simulator/run.py --wait` uses it for its own payments.
 """
 
 import argparse
@@ -20,16 +20,18 @@ import json
 import os
 import sys
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Lock
+from threading import Lock, Thread
 from typing import Any
 
 import httpx
 
 ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
+PORT = 9000
 # Messages are tiny, so anything larger isn't one.
 MOST_BYTES = 10_000
 # Someone could record a message and send it again later.
@@ -59,9 +61,17 @@ def check(secret: str, headers: Mapping[str, str], body: bytes, now: float) -> N
 
 
 class PaymentSystem:
-    def __init__(self, secret: str, ask: Callable[[str], dict[str, Any]]) -> None:
+    def __init__(
+        self,
+        secret: str,
+        ask: Callable[[str], dict[str, Any]],
+        held: Mapping[str, str] | None = None,
+    ) -> None:
+        """Held are the payments it knows about: the ID of the decision, and what to call it."""
         self.secret = secret
         self.ask = ask
+        self.names = dict(held or {})
+        self.waiting = set(self.names)
         self.paid: set[str] = set()
         self.lock = Lock()
 
@@ -71,16 +81,44 @@ class PaymentSystem:
         message = json.loads(body)
         if message["type"] != "staff_decision.ready":
             return f"Got a message of the type {message['type']}. Nothing to do"
-        decision_id = message["data"]["decision_id"]
+        return self.settle(message["data"]["decision_id"])
+
+    def settle(self, decision_id: str) -> str:
+        """Ask what staff decided, and send the money if the answer is yes."""
+        name = self.names.get(decision_id, decision_id)
         # One at a time, so the same payment can't be sent twice.
         with self.lock:
             if decision_id in self.paid:
-                return f"{decision_id}: sent already, so nothing to do"
+                return f"{name}: sent already, so nothing to do"
             answer = self.ask(decision_id)
+            if answer["status"] != "waiting":
+                self.waiting.discard(decision_id)
             if answer["go_ahead"] is not True:
-                return f"{decision_id}: {answer['status']}, so the money stays"
+                return f"{name}: {answer['status']}, so the money stays"
             self.paid.add(decision_id)
-            return f"{decision_id}: {answer['status']}, so the money would be sent now"
+            return f"{name}: {answer['status']}, so the money would be sent now"
+
+    def wait_for_staff(self, every: float) -> None:
+        """Until they have decided on every payment. It asks now and then, because a message can
+        get lost, or none may be coming.
+        """
+        next_time, problem = 0.0, ""
+        while self.waiting:
+            if time.monotonic() >= next_time:
+                try:
+                    for decision_id in sorted(self.waiting):
+                        if decision_id not in self.waiting:
+                            continue  # a message has just come
+                        result = self.settle(decision_id)
+                        if decision_id not in self.waiting:
+                            show(result)
+                    problem = ""
+                except httpx.HTTPError as error:
+                    # Said once, because this tries again all the time.
+                    if problem != (problem := type(error).__name__):
+                        show(f"Can't ask RiskShield, trying again. {problem}")
+                next_time = time.monotonic() + every
+            time.sleep(min(every, 0.2))
 
 
 def asker(url: str, api_key: str) -> Callable[[str], dict[str, Any]]:
@@ -102,7 +140,9 @@ def show(text: str) -> None:
     print(f"{datetime.now(UTC).astimezone():%H:%M:%S}  {text}", flush=True)
 
 
-def server_for(system: PaymentSystem, port: int) -> ThreadingHTTPServer:
+def server_for(system: PaymentSystem, port: int, host: str = "127.0.0.1") -> ThreadingHTTPServer:
+    """By default, only this computer can reach it."""
+
     class Handler(BaseHTTPRequestHandler):
         timeout = 10
 
@@ -131,11 +171,24 @@ def server_for(system: PaymentSystem, port: int) -> ThreadingHTTPServer:
         def log_message(self, *_: object) -> None:
             pass
 
-    # Only this computer can reach it.
-    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    return ThreadingHTTPServer((host, port), Handler)
+
+
+@contextmanager
+def listening(server: ThreadingHTTPServer) -> Iterator[None]:
+    """While something else goes on."""
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()
 
 
 def read_setting(name: str) -> str:
+    """Empty if it isn't there."""
     if value := os.environ.get(name):
         return value
     if ENV_FILE.exists():
@@ -143,20 +196,28 @@ def read_setting(name: str) -> str:
             key, _, value = line.partition("=")
             if key.strip() == name and value.strip():
                 return value.strip()
-    sys.exit(f"{name} is missing. Add it to {ENV_FILE}.")
+    return ""
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="A pretend payment system.")
-    parser.add_argument("--port", type=int, default=9000)
-    parser.add_argument("--url", default="http://127.0.0.1:8000", help="where RiskShield is")
-    args = parser.parse_args()
+def read_secret() -> str:
     secret = read_setting("PAYMENT_SYSTEM_SECRET")
     try:
         base64.b64decode(secret.removeprefix("whsec_"), validate=True)
     except binascii.Error:
         sys.exit("PAYMENT_SYSTEM_SECRET is wrong.")
-    system = PaymentSystem(secret, asker(args.url, read_setting("SEED_API_KEY")))
+    return secret
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="A pretend payment system.")
+    parser.add_argument("--port", type=int, default=PORT)
+    parser.add_argument("--url", default="http://127.0.0.1:8000", help="where RiskShield is")
+    args = parser.parse_args()
+    secret, api_key = read_secret(), read_setting("SEED_API_KEY")
+    if not secret or not api_key:
+        name = "SEED_API_KEY" if secret else "PAYMENT_SYSTEM_SECRET"
+        sys.exit(f"{name} is missing. Add it to {ENV_FILE}.")
+    system = PaymentSystem(secret, asker(args.url, api_key))
     try:
         server = server_for(system, args.port)
     except OSError as error:
