@@ -1,0 +1,115 @@
+# Runs every check on GitHub's computers. It publishes nothing, and needs no secrets.
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Mondays at 9:53 in India. Finds what changed outside, such as a new version of PostgreSQL.
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer upload replaces the one that is still being checked.
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Code quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # Each action is locked to the exact version named beside it.
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.14.0 # As in backend/Dockerfile.
+      - &node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Backend, simulator and server check
+        working-directory: backend
+        run: |
+          uv lock --check
+          uv run ruff check --config pyproject.toml . ../simulator ../server
+          uv run ruff format --check --config pyproject.toml . ../simulator ../server
+          uv run mypy
+      - name: Website
+        if: ${{ !cancelled() }}
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run lint
+          npm run typecheck
+
+  backend:
+    name: Backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *uv
+      - &setup
+        name: Set up, as the README says
+        run: |
+          perl -pe 's/=change-me/"=".substr(`openssl rand -hex 24`,0,48)/e' .env.example > .env
+          docker compose up -d --wait
+          cd backend
+          uv sync
+          uv run alembic upgrade head
+          uv run python -m app.seed
+      - name: Test
+        working-directory: backend
+        # The next job runs the ones left out here, so keep both lists the same.
+        run: uv run pytest --ignore=tests/test_{backup,daily_backup,migrations,training}.py
+
+  slow:
+    name: Backup, database updates and training
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *uv
+      - *setup
+      - name: Test
+        working-directory: backend
+        run: uv run pytest tests/test_{backup,daily_backup,migrations,training}.py
+
+  website:
+    name: Website
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *uv
+      - *node
+      - *setup
+      - name: Test
+        working-directory: frontend
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npm run test:e2e
+
+  server:
+    name: Server
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *uv
+      - name: Check
+        # As root, to give the backup folder to the user that writes the backups.
+        run: sudo "$(which uv)" run server/check/check.py

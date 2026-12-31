@@ -1,5 +1,7 @@
 # RiskShield
 
+[![Checks](https://github.com/SahilSawal99/Paytm-Pi/actions/workflows/checks.yml/badge.svg?branch=main)](https://github.com/SahilSawal99/Paytm-Pi/actions/workflows/checks.yml)
+
 A fraud decision platform. Send it a payment, login, signup or promo event and it answers
 allow, challenge, hold or block, with reasons. Staff review stopped payments on a dashboard,
 which also measures how much fraud was stopped and how much got through.
@@ -446,6 +448,15 @@ npx playwright install chromium   # first time only
 npm run test:e2e
 ```
 
+GitHub runs all of this and the server check, on every upload to `main`, every proposed change and
+every Monday. The results are under
+[Actions](https://github.com/SahilSawal99/Paytm-Pi/actions/workflows/checks.yml), where **Run
+workflow** starts them by hand. [checks.yml](.github/workflows/checks.yml) says what is run.
+
+- It needs no secrets, and makes new passwords each time. Never add your own `.env`.
+- The speed test below isn't part of it, because GitHub's computers vary in speed.
+- The Monday run stops after 60 days without any activity. You can switch it on again under Actions.
+
 ## Speed
 
 This measures how long a payment decision takes, in its own database with 250,000 made-up
@@ -482,6 +493,7 @@ The API keeps up to 20 database connections open. Requests beyond that wait for 
 | `frontend` | Dashboard |
 | `simulator` | Made-up traffic |
 | `server` | The server's proxy rules, and a check of the whole server setup |
+| `.github` | The checks that GitHub runs |
 | `docs` | Tech stack notes, how to use a server, and how well the risk score works |
 
 ## Stop

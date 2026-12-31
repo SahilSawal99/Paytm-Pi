@@ -258,11 +258,14 @@ def typed(decision: Decision) -> Facts:
     return {FieldName(name): value for name, value in decision.facts.items()}
 
 
-async def test_sql_and_live_engine_agree(app: FastAPI, session: AsyncSession) -> None:
+async def test_sql_and_live_engine_agree(
+    client: AsyncClient, session: AsyncSession, customer: str
+) -> None:
     """The replay must give the live engine's answer for any rule and any facts."""
     rng = random.Random(1)  # noqa: S311
-    decisions = (await session.scalars(select(Decision).limit(50))).all()
-    assert decisions
+    sent = [await send(client, customer) for _ in range(50)]
+    decisions = (await session.scalars(select(Decision).where(Decision.id.in_(sent)))).all()
+    assert len(decisions) == 50
     for index, decision in enumerate(decisions):
         decision.facts = {
             "device_age_hours": rng.choice([0, 0.01, 0.1, 23.99, 24, 24.0, 5511.37]),

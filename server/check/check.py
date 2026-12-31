@@ -504,6 +504,9 @@ def main() -> None:
 
     folder = Path(tempfile.mkdtemp(prefix="riskshield-check-")).resolve()
     (folder / "backups").mkdir(mode=0o700)
+    if sys.platform == "linux" and os.geteuid() == 0:
+        # As docs/server.md says. On a Mac, Docker takes care of it.
+        os.chown(folder / "backups", 1000, 1000)
     (folder / "storage" / "riskshield").mkdir(parents=True)
     server, report = Server(folder), Report()
     print("Building. The first time takes a few minutes.")
