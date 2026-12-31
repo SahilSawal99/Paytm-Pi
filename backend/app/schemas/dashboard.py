@@ -133,6 +133,8 @@ class CaseSummary(BaseModel):
     # The rule that decided the outcome.
     rule: str
     created_at: datetime
+    # Staff can decide until then. Empty for a blocked payment, which doesn't wait for them.
+    decide_by: datetime | None
     resolved_by: str | None
     resolved_at: datetime | None
     # Who is working on it now.
@@ -150,13 +152,18 @@ class CaseDetail(BaseModel):
     id: UUID
     status: CaseStatus
     created_at: datetime
+    # Staff can decide until then. Empty for a blocked payment, which doesn't wait for them.
+    decide_by: datetime | None
     resolved_by: str | None
     resolved_at: datetime | None
+    # When the payment system first got a final answer, and whether it may send the money.
+    answered_at: datetime | None
+    go_ahead: bool | None
     # Who is working on it now, and when it is free again unless they add a note.
     taken_by: str | None
     taken_until: datetime | None
     transaction: TransactionDetail
-    # Whether the customer's payments are stopped now. If so, the payment can't be approved.
+    # Whether the customer's payments are stopped now. If so, a held payment can't be approved.
     payments_stopped: bool
     notes: list[CaseNoteResponse]
 

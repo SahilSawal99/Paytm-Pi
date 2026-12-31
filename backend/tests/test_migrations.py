@@ -1,5 +1,5 @@
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import text
@@ -79,13 +79,13 @@ def test_earlier_payments_get_transfers_and_verdicts(settings: Settings) -> None
     command.upgrade(config, "head")
 
     received, approved = datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 1, 2, tzinfo=UTC)
-    rows = run(own, "SELECT payee_ref, payer_ref, amount_paise, moved_at FROM transfers ORDER BY 1")
-    assert [tuple(row) for row in rows] == [
+    all_transfers = "SELECT payee_ref, payer_ref, amount_paise, moved_at FROM transfers ORDER BY 1"
+    transfers = [
         ("allowed", "cust_1", 500, received),
         ("approved", "cust_1", 500, approved),
         ("challenged", "cust_1", 500, received),
-        ("unblocked", "cust_1", 500, approved),
     ]
+    assert [tuple(row) for row in run(own, all_transfers)] == transfers
 
     # Cases resolved before payments had verdicts.
     assert [
@@ -108,6 +108,24 @@ def test_earlier_payments_get_transfers_and_verdicts(settings: Settings) -> None
         " GROUP BY 1",
     )
     assert [tuple(row) for row in devices] == [("dev_1", 3)]
+    # Nor did a held payment wait for only so long.
+    waits = run(
+        own,
+        "SELECT payee_ref, decide_by - c.created_at FROM cases c JOIN decisions d"
+        " ON d.id = decision_id JOIN events e ON e.id = event_id ORDER BY 1",
+    )
+    day = timedelta(hours=24)
+    assert [tuple(row) for row in waits] == [
+        ("approved", day),
+        ("open", day),
+        ("rejected", day),
+        ("unblocked", None),
+    ]
+
+    # Before that, approving a blocked payment counted it as sent.
+    command.downgrade(config, "d47a0c9e65b1")
+    unblocked = ("unblocked", "cust_1", 500, approved)
+    assert [tuple(row) for row in run(own, all_transfers)] == [*transfers, unblocked]
 
 
 def test_payments_without_a_decision_time_survive_going_back(settings: Settings) -> None:

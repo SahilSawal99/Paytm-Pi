@@ -274,7 +274,7 @@ def times(part: int, whole: int) -> float:
 
 
 async def record_approved_transfer(session: AsyncSession, decision_id: UUID) -> None:
-    """Note that a held or blocked payment goes ahead now that staff approved it.
+    """Note that a held payment goes ahead now that staff approved it.
 
     For allowed and challenged ones, see SAVE_DECISION in decisions.py.
     """

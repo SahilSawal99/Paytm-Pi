@@ -28,6 +28,7 @@ from app.schemas.dashboard import (
     UsualPayments,
 )
 from app.services.accounts import WINDOW, times
+from app.services.case_status import current_status
 from app.services.usual_payments import HISTORY, earlier_payments
 from app.services.verdicts import (
     CHECK_ENDED,
@@ -127,7 +128,15 @@ async def list_transactions(
 async def get_transaction(session: AsyncSession, decision_id: UUID) -> TransactionDetail:
     row = (
         await session.execute(
-            select(Decision, Event, Customer.external_ref, Device.external_ref, Case, ExtraCheck)
+            select(
+                Decision,
+                Event,
+                Customer.external_ref,
+                Device.external_ref,
+                Case.id,
+                current_status(),
+                ExtraCheck,
+            )
             .join(Event, Event.id == Decision.event_id)
             .join(Customer, Customer.id == Event.customer_id)
             .join(Device, Device.id == Event.device_id)
@@ -138,7 +147,7 @@ async def get_transaction(session: AsyncSession, decision_id: UUID) -> Transacti
     ).one_or_none()
     if row is None:
         raise TransactionNotFoundError
-    decision, event, customer_ref, device_ref, case, ended = row
+    decision, event, customer_ref, device_ref, case_id, case_status, ended = row
     reviews = [
         PaymentReviewResponse(
             verdict=review.verdict,
@@ -176,7 +185,7 @@ async def get_transaction(session: AsyncSession, decision_id: UUID) -> Transacti
             if name in decision.facts
         ],
         usual=await _usual_payments(session, event, customer_ref),
-        case=CaseLink(id=case.id, status=case.status) if case else None,
+        case=CaseLink(id=case_id, status=case_status) if case_id else None,
         verdict=reviews[0].verdict if reviews else None,
         extra_check=_extra_check(ended),
         reviews=reviews,

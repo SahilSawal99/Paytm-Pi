@@ -3,7 +3,7 @@
 from collections.abc import Callable, Iterable
 from typing import Any
 
-from sqlalchemy import Select, String, cast, column, func, or_, select
+from sqlalchemy import Select, String, and_, cast, column, func, or_, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -34,8 +34,13 @@ async def _measure(session: AsyncSession, time_range: TimeRange) -> ResultsRespo
             query = query.where(Decision.created_at > func.now() - time_range.length)
         return query
 
-    # Approved means that staff let a held or blocked payment go through after all.
-    approved = func.coalesce(Case.status == CaseStatus.APPROVED, False)
+    # Staff let a held payment go through after all. Approving a blocked one only says that it was
+    # genuine, and a stop by the customer can still come before the payment system asks.
+    approved = and_(
+        func.coalesce(Case.status == CaseStatus.APPROVED, False),
+        Case.decide_by.is_not(None),
+        Case.go_ahead.is_not(False),
+    )
     groups = (
         await session.execute(
             payments(

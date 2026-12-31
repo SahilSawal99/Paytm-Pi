@@ -78,8 +78,8 @@ async def change_by_staff(
     )
 
 
-async def require_payments_allowed(session: AsyncSession, decision_id: UUID) -> None:
-    """For approving a held payment. Nobody can stop the customer's payments until commit."""
+async def payments_allowed(session: AsyncSession, decision_id: UUID) -> bool:
+    """Whether a held payment's customer can pay. Nobody can stop their payments until commit."""
     customer_id = await session.scalar(
         select(Customer.id)
         .join(Event, Event.customer_id == Customer.id)
@@ -87,8 +87,7 @@ async def require_payments_allowed(session: AsyncSession, decision_id: UUID) -> 
         .where(Decision.id == decision_id)
         .with_for_update(of=Customer, key_share=True)
     )
-    if await session.scalar(payments_stopped(customer_id)):
-        raise PaymentsStoppedError
+    return not await session.scalar(payments_stopped(customer_id))
 
 
 async def _lock_customer(session: AsyncSession, customer_ref: str) -> UUID:

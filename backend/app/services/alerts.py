@@ -10,7 +10,8 @@ from sqlalchemy import and_, column, exists, func, select, table
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Alert, Case, Customer, Decision, Event, PaymentStop
-from app.models.enums import AlertKind, CaseStatus, EventType
+from app.models.enums import AlertKind, EventType
+from app.services.case_status import is_open
 from app.services.cases import is_holder
 from app.services.verdicts import STOPPED
 
@@ -149,7 +150,7 @@ async def cases_waiting(session: AsyncSession, now: datetime, hours: int) -> Ale
     waiting, not_taken, oldest = (
         await session.execute(
             select(func.count(), free, func.min(Case.created_at)).where(
-                Case.status == CaseStatus.OPEN, Case.created_at < now - timedelta(hours=hours)
+                is_open(now), Case.created_at < now - timedelta(hours=hours)
             )
         )
     ).one()

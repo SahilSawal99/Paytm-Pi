@@ -63,6 +63,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.report_limiter = RateLimiter(settings.decisions_per_second)
     # Nor can anything else get the end of an extra check refused, while a customer waits.
     app.state.check_limiter = RateLimiter(settings.decisions_per_second)
+    # Asking about many held payments at once can't get any of these refused either.
+    app.state.staff_decision_limiter = RateLimiter(settings.decisions_per_second)
     # And nothing else can get an emergency stop refused.
     app.state.stop_limiter = RateLimiter(settings.decisions_per_second)
 

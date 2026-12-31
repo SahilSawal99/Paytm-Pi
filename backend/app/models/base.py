@@ -1,3 +1,4 @@
+from collections.abc import Iterable
 from datetime import datetime
 from enum import StrEnum
 from typing import Annotated
@@ -25,6 +26,6 @@ UuidPk = Annotated[UUID, mapped_column(primary_key=True, server_default=text("uu
 CreatedAt = Annotated[datetime, mapped_column(server_default=func.now())]
 
 
-def one_of(column: str, values: type[StrEnum]) -> str:
-    """SQL for a CHECK constraint that limits a text column to an enum's values."""
+def one_of(column: str, values: Iterable[StrEnum]) -> str:
+    """SQL for a CHECK constraint that limits a text column to these values, or an enum's."""
     return f"{column} IN ({', '.join(f"'{value}'" for value in values)})"

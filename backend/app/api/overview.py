@@ -3,9 +3,10 @@ from sqlalchemy import func, select
 
 from app.api.dependencies import CurrentUser, SessionDep
 from app.models import Case, Decision, Event
-from app.models.enums import CaseStatus, EventType, Outcome
+from app.models.enums import EventType, Outcome
 from app.schemas.common import TimeRange
 from app.schemas.dashboard import OverviewResponse
+from app.services.case_status import is_open
 
 router = APIRouter(tags=["overview"])
 
@@ -27,9 +28,7 @@ async def overview(
         query = query.where(Decision.created_at > func.now() - range.length)
     total, payments, allowed, blocked_amount = (await session.execute(query)).one()
 
-    open_cases = await session.scalar(
-        select(func.count()).select_from(Case).where(Case.status == CaseStatus.OPEN)
-    )
+    open_cases = await session.scalar(select(func.count()).select_from(Case).where(is_open()))
     return OverviewResponse(
         total_events=total,
         payments=payments,

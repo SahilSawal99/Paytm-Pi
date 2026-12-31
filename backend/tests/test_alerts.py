@@ -330,8 +330,10 @@ async def test_waiting_cases_say_how_many_nobody_has_taken(
         await world.case(NOW - 5 * HOUR, **has)
     for _ in range(forgotten):
         await world.case(NOW - 5 * HOUR, **{**has, "taken_until": NOW})
-    # Not waiting for long, so it isn't counted at all.
+    # Not waiting for long, or too late to decide, so they aren't counted at all.
     await world.case(NOW - HOUR)
+    await world.case(NOW - 30 * HOUR, decide_by=NOW, **has)
+    await world.case(NOW - 30 * HOUR, decide_by=NOW)
 
     alert = await cases_waiting(world.session, NOW, 4)
     assert alert and alert.message.startswith(text)

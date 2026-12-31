@@ -1,7 +1,8 @@
 """Whether payments turned out to be fraud. This measures decisions and changes none of them:
-no case is closed, and no account or device is marked. Two things are different for later payments:
-fraud doesn't count as usual for the customer, and other customers on the same device get an extra
-check. See usual_payments.py and devices.py."""
+no case is closed, and no account or device is marked. Only fraud changes what happens next. It
+doesn't count as usual for the customer, other customers on the same device get an extra check, and
+an approved payment that the payment system hasn't had a yes for doesn't go ahead. See
+usual_payments.py, devices.py and held_payments.py."""
 
 from typing import Any
 from uuid import UUID

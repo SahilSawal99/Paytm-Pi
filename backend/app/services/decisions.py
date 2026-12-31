@@ -1,5 +1,6 @@
 import hashlib
 import time
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -117,8 +118,10 @@ def _save_decision() -> Select[UUID]:
     case = (
         insert(Case)
         .from_select(
-            [Case.decision_id],
-            select(decision.c.id).where(bindparam("needs_review", type_=Boolean)),
+            [Case.decision_id, Case.decide_by],
+            select(decision.c.id, *_values(Case.decide_by)).where(
+                bindparam("needs_review", type_=Boolean)
+            ),
         )
         .cte("new_case")
     )
@@ -151,10 +154,13 @@ async def decide(
     api_key_id: UUID,
     idempotency_key: str,
     request: DecisionRequest,
+    *,
+    decide_hours: int,
 ) -> Decision:
     """Score one event and save everything about it together.
 
-    A repeat of the same request returns the first decision.
+    A repeat of the same request returns the first decision. Staff have decide_hours to say whether
+    a held payment can go ahead.
     """
     started = time.perf_counter()
     request_hash = hashlib.sha256(request.model_dump_json().encode()).hexdigest()
@@ -224,6 +230,9 @@ async def decide(
                 "latency_ms": decision.latency_ms,
                 # If the customer asked for the block, there is nothing to review.
                 "needs_review": bool(payment) and outcome in NEEDS_REVIEW and not stopped,
+                "decide_by": event.received_at + timedelta(hours=decide_hours)
+                if outcome == Outcome.HOLD
+                else None,
                 # Paying yourself moves nothing.
                 "money_moves": bool(payment)
                 and outcome in MONEY_MOVES

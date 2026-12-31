@@ -9,6 +9,7 @@ from app.api.dependencies import SessionDep
 from app.core.rate_limit import RateLimiter
 from app.core.security import hash_api_key
 from app.models import ApiKey
+from app.models.enums import CaseStatus, StaffDecision
 from app.schemas.decisions import (
     CheckReport,
     CheckReportResponse,
@@ -19,9 +20,12 @@ from app.schemas.decisions import (
     PaymentStopConfirmation,
     PaymentStopRequest,
     Reason,
+    StaffDecisionRequest,
+    StaffDecisionResponse,
 )
 from app.services.decisions import IdempotencyConflictError, decide
 from app.services.extra_checks import NoExtraCheckError, OtherResultError, report_check
+from app.services.held_payments import NotHeldError, ask_about_payment
 from app.services.payment_reviews import NotAPaymentError, report_payment
 from app.services.payment_stops import stop_for_client
 from app.services.transactions import TransactionNotFoundError
@@ -82,7 +86,13 @@ async def create_decision(
     _check_rate(request.app.state.rate_limiter, api_key_id)
     try:
         decision = await decide(
-            session, request.app.state.counters, api_key_id, idempotency_key, body
+            session,
+            request.app.state.counters,
+            api_key_id,
+            idempotency_key,
+            body,
+            # Not with SettingsDep, which would switch threads for every payment.
+            decide_hours=request.app.state.settings.case_decide_hours,
         )
     except IdempotencyConflictError:
         raise HTTPException(
@@ -136,6 +146,44 @@ async def create_check_result(
         result=check.result,
         go_ahead=check.went_ahead,
         reported_at=check.created_at,
+    )
+
+
+@router.post(
+    "/staff-decisions",
+    responses={404: NOT_FOUND, 429: TOO_MANY},
+)
+async def ask_staff_decision(
+    body: StaffDecisionRequest, request: Request, session: SessionDep, api_key_id: ApiKeyId
+) -> StaffDecisionResponse:
+    """Ask what staff decided about a payment that was held. Send the money only if `go_ahead` is
+    true, and only once.
+
+    While the status is `waiting`, ask again later. Every other answer is final, and asking again
+    gives the same one, so it is safe to retry. If nobody decides before `decide_by`, the status is
+    `expired` and the payment can't go ahead any more.
+
+    `go_ahead` can be false for an approved payment, if the customer has stopped their payments or
+    it was marked as fraud since. Blocked payments never go ahead, so they have no answer here.
+    """
+    _check_rate(request.app.state.staff_decision_limiter, api_key_id)
+    try:
+        answer = await ask_about_payment(session, api_key_id, body.decision_id)
+    except TransactionNotFoundError:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "No decision with this ID was made for this API key."
+        ) from None
+    except NotHeldError:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "Only a payment that was held waits for staff."
+        ) from None
+    return StaffDecisionResponse(
+        decision_id=body.decision_id,
+        status=StaffDecision.WAITING
+        if answer.status == CaseStatus.OPEN
+        else StaffDecision(answer.status),
+        go_ahead=answer.go_ahead,
+        decide_by=answer.decide_by,
     )
 
 

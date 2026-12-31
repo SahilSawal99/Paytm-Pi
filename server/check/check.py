@@ -85,6 +85,7 @@ class Server:
             "DOMAIN": DOMAIN,
             "ACME_SERVER": "https://pebble:14000/dir",
             "CASE_TAKE_HOURS": "3",
+            "CASE_DECIDE_HOURS": "30",
             "CHECK_FOLDER": str(self.folder),
             "SLACK_WEBHOOK_URL": f"https://hooks.slack.com{webhook}",
             "WEBHOOK_PATH": webhook,
@@ -401,6 +402,33 @@ async def check_alerts(client: httpx.AsyncClient, server: Server, report: Report
     report("Slack isn't told who has the others", not any(me in text for text in messages()))
 
 
+async def check_held_payment(client: httpx.AsyncClient, server: Server, report: Report) -> None:
+    """The payment system asks before and after staff approve it."""
+    key = {"X-API-Key": server.settings["SEED_API_KEY"]}
+    payment = {
+        **decision("cust_held"),
+        "type": "payment",
+        "amount_paise": 2_500_000,
+        "payee_id": "payee_held",
+    }
+    del payment["success"]
+    held = await client.post(
+        "/v1/decisions", json=payment, headers=key | {"Idempotency-Key": uuid4().hex}
+    )
+    question = {"decision_id": held.json()["decision_id"]}
+    before = (await client.post("/v1/staff-decisions", json=question, headers=key)).json()
+    left = datetime.fromisoformat(before["decide_by"]) - datetime.now(UTC)
+    works = before["status"] == "waiting" and not before["go_ahead"]
+    works = works and timedelta(hours=29.9) < left <= timedelta(hours=30)
+    report("a held payment waits, for as long as the settings say", works, before)
+
+    found = (await client.get(f"/api/transactions/{question['decision_id']}")).json()
+    await client.post(f"/api/cases/{found['case']['id']}/approve")
+    after = (await client.post("/v1/staff-decisions", json=question, headers=key)).json()
+    works = after["status"] == "approved" and after["go_ahead"]
+    report("the payment system hears that staff approved it", works, after)
+
+
 async def flood(
     client: httpx.AsyncClient, times: int, path: str, headers: dict[str, str], body: Any
 ) -> Counter[int]:
@@ -582,6 +610,7 @@ async def run_checks(server: Server, report: Report) -> None:
         await check_api_keys(client, report)
         await check_decisions(client, server, report)
         await check_alerts(client, server, report)
+        await check_held_payment(client, server, report)
         await check_floods(client, server, report)
         check_backups(server, report)
         show_memory(server)

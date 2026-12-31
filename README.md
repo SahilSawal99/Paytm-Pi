@@ -204,6 +204,43 @@ The result is `passed`, `failed` or `no_answer`. Send the money only if the answ
 
 A payment's page shows how its check ended, and **Transactions** can be filtered by it.
 
+## Ask what staff decided
+
+`hold` means that your app keeps the money and waits. Staff have 24 hours to approve or reject the
+payment. Ask what they decided, once a minute for example:
+
+```bash
+curl -s http://127.0.0.1:8000/v1/staff-decisions \
+  -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
+  -d '{"decision_id": "THE-DECISION-ID"}'
+```
+
+| `status` | What it means |
+| --- | --- |
+| `waiting` | Nobody has decided yet. Ask again later, until `decide_by` |
+| `approved` | Send the money, but only if `go_ahead` is `true` |
+| `rejected` | Don't send it |
+| `expired` | Nobody decided in time. Don't send it |
+
+Whatever the status, send the money only if the answer has `"go_ahead": true`, and only once for
+each `decision_id`.
+
+- For an approved payment, it is `false` if the customer has
+  [stopped their payments](#stop-a-customers-payments) since, or if the payment was marked as fraud
+  since.
+- Every answer except `waiting` is final. Asking again gives the same one, whatever has happened in
+  between, so it is safe to retry. If you get no answer, don't send the money until you have one.
+- An approved payment counts as sent from the moment staff approve it. If it doesn't go ahead after
+  all, it stops counting, for the payee too.
+- An expired payment isn't marked as fraud or as genuine. Staff can still do that on its page. If
+  the customer still wants to pay, ask for a new decision with a new `Idempotency-Key`.
+- After `block`, the payment is over and there is nothing to ask. Its case only says whether it was
+  fraud. If staff approve it, the customer can pay again, but the same rule may block that too.
+- Change the 24 hours with `CASE_DECIDE_HOURS` in `.env`, then restart the API. Payments that are
+  held already keep the time they had.
+- RiskShield never moves money. It can't make your app wait or ask, and it can't call a payment back
+  once you have a yes.
+
 ## Stop a customer's payments
 
 A customer who suspects fraud can stop all of their outgoing payments at once. Their app asks for
@@ -221,8 +258,9 @@ curl -s http://127.0.0.1:8000/v1/payment-stops \
 - A stop never ends by itself. Only staff can allow payments again, with a note on how they
   checked that it was really the customer. Otherwise a thief with the phone could do it.
 - Payments that were already held can be rejected, but not approved until payments are allowed
-  again. One that is waiting for its [extra check](#say-how-an-extra-check-ended) doesn't go ahead,
-  even if the check is passed.
+  again. One that was approved just before doesn't go ahead either, unless your app has
+  [had a yes](#ask-what-staff-decided) already. One that is waiting for its
+  [extra check](#say-how-an-extra-check-ended) doesn't go ahead, even if the check is passed.
 - Sending the request again while payments are stopped changes nothing. If it is sent after staff
   allowed payments again, they stop again.
 - A blocked payment stays blocked when it is retried with the same `Idempotency-Key`. Once payments
@@ -247,12 +285,16 @@ A payment's verdict is fraud or genuine. It can come from three places, even day
 
 - **Staff**, with a note, on the payment's page.
 - **A case**: rejecting it says fraud, and approving it says genuine. While a payment's case is
-  open, staff decide it there.
+  open, staff decide it there. A case that expired says neither.
 
 The latest verdict counts, and earlier ones are kept. Verdicts are for measuring RiskShield. They
-don't close a case, mark an account or a device, or change a decision that was made. They affect
-later payments in only two ways: fraud doesn't count as [usual](#unusual-payments) for that customer,
-and it counts against [the device](#devices-used-for-fraud) when other customers use it.
+don't close a case, mark an account or a device, or change a decision that was made. Only fraud has
+other effects:
+
+- It doesn't count as [usual](#unusual-payments) for that customer.
+- It counts against [the device](#devices-used-for-fraud) when other customers use it.
+- A payment that staff approved doesn't go ahead, unless your app has
+  [had a yes](#ask-what-staff-decided) already.
 
 **Results** and rule tests judge payments like this:
 
@@ -263,7 +305,7 @@ and it counts against [the device](#devices-used-for-fraud) when other customers
 | No verdict, and it was stopped | Not judged yet, and left out of the percentages |
 | Stopped by the customer | Not counted, whatever its verdict. Results shows these on a line of their own, with how much was fraud |
 
-- Fraud counts as stopped if it was held or blocked and staff didn't approve it, or if the customer
+- Fraud counts as stopped if it was blocked, if it was held and didn't go ahead, or if the customer
   failed the [extra check](#say-how-an-extra-check-ended) or didn't answer. An extra check without a
   result counts as got through.
 - Fraud that nobody reports counts as genuine, so the figures look better than the truth. Recent
@@ -301,7 +343,7 @@ payment in the past 90 days.
   to them. Payments from the last 24 hours aren't used for comparing either. So a thief can't make
   a large payment look usual by sending small ones first.
 - The amounts sent to all new payees are added up, so splitting the money doesn't help.
-- Held and blocked payments don't count, unless staff approve them.
+- Blocked payments don't count, and held ones only if staff approve them.
 - Customers with fewer than 5 earlier payments have nothing to compare with, so only the other
   rules protect them.
 - A thief can still send new payees almost ₹10,000 a day, or almost twice the customer's largest
@@ -325,8 +367,8 @@ what share of it they have passed on, including this payment.
 
 - The same ID is the same account, whether it is a `customer_id` or a `payee_id`.
 - Allowed and challenged payments count as money moved, unless a challenged one didn't go ahead
-  after its extra check. Held and blocked ones count only once staff approve their case, from that
-  moment.
+  after its extra check. Held ones count only once staff approve them, from that moment. Blocked
+  ones never count.
 - On an account's page, staff can mark it as a mule, or clear it for 30 days, with a note. The
   latest review counts, and every review is in the audit log.
 - The graph shows up to 50 accounts, those with the largest amounts, and the table below it
@@ -387,7 +429,7 @@ uv run python -m app.alerts
 | --- | --- | --- |
 | Many payments stopped | In 15 minutes, 10 or more customers had a payment held or blocked, and that share is at least 3 times the usual share of the last 7 days | At most once an hour |
 | Kill switch used | A customer or staff stopped a customer's payments | At most once a minute, for all of them together |
-| Cases waiting | A case has been open for more than 4 hours, even if someone has taken it. It says how many nobody has taken. Change the hours with `ALERT_CASE_HOURS` in `.env` | At most every 4 hours |
+| Cases waiting | A case has been open for more than 4 hours, even if someone has taken it. It says how many nobody has taken. Change the hours with `ALERT_CASE_HOURS` in `.env`, but keep them well below the 24 hours that a [held payment](#ask-what-staff-decided) waits | At most every 4 hours |
 
 Each alert is on the **Alerts** page. To get them in a Slack channel too, make an address for the
 channel. Slack's free plan is enough. If a button has another name by now, look at
@@ -470,7 +512,9 @@ version of RiskShield is brought up to date.
 - Approval rate is allowed payments ÷ all payments, at the moment of the decision.
   Approving a case later doesn't change it. Payments blocked by a customer's own stop count here
   as blocked.
-- Approving or rejecting a case is recorded here. Nothing is sent to the payment system.
+- Approving a held payment lets it go ahead, as soon as the payment system
+  [asks](#ask-what-staff-decided). Approving a blocked one only says that it was genuine.
+- A held payment that nobody decides on within 24 hours expires. It can't be approved any more.
 - Only the person who has taken a case can approve or reject it. Colleagues can read it, add notes,
   or take it over, which the audit log shows. A case nobody has taken can be decided at once.
 - A case is free again when the person who has it gives it back, when their account is disabled, or

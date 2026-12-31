@@ -53,11 +53,18 @@ class ExtraCheck(Base):
 
 
 class Case(Base):
-    """A held or blocked payment waiting for, or resolved by, an analyst."""
+    """A held or blocked payment waiting for, or resolved by, an analyst.
+
+    Only a held one can still go ahead, and only until decide_by. The payment system asks what was
+    decided: see held_payments.py.
+    """
 
     __tablename__ = "cases"
     __table_args__ = (
-        CheckConstraint(one_of("status", CaseStatus), name="status"),
+        CheckConstraint(
+            one_of("status", (CaseStatus.OPEN, CaseStatus.APPROVED, CaseStatus.REJECTED)),
+            name="status",
+        ),
         CheckConstraint(
             "(status = 'open') = (resolved_by IS NULL)"
             " AND (status = 'open') = (resolved_at IS NULL)",
@@ -66,6 +73,12 @@ class Case(Base):
         CheckConstraint(
             "(taken_by IS NULL) = (taken_until IS NULL) AND (status = 'open' OR taken_by IS NULL)",
             name="taken",
+        ),
+        CheckConstraint(
+            "(answered_at IS NULL) = (go_ahead IS NULL)"
+            " AND (go_ahead IS NULL OR decide_by IS NOT NULL)"
+            " AND (go_ahead IS NOT TRUE OR status = 'approved')",
+            name="answer",
         ),
         Index(None, "status", "created_at"),
     )
@@ -78,6 +91,11 @@ class Case(Base):
     # Who is working on it. Only until then, and only while they can sign in: see is_holder().
     taken_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
     taken_until: Mapped[datetime | None]
+    # When the payment system stops waiting. Empty after a block, because that payment is over.
+    decide_by: Mapped[datetime | None]
+    # The first final answer that the payment system got, and whether it may send the money.
+    answered_at: Mapped[datetime | None]
+    go_ahead: Mapped[bool | None]
     created_at: Mapped[CreatedAt]
 
 

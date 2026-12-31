@@ -15,6 +15,11 @@ router = APIRouter(prefix="/cases", tags=["cases"])
 
 NOT_FOUND = HTTPException(status.HTTP_404_NOT_FOUND, "This case doesn't exist.")
 RESOLVED = HTTPException(status.HTTP_409_CONFLICT, "Someone has already resolved this case.")
+EXPIRED = HTTPException(
+    status.HTTP_409_CONFLICT,
+    "This case has expired, so the payment didn't go ahead. You can still mark the payment as fraud"
+    " or genuine on its own page.",
+)
 
 
 @router.get("")
@@ -63,6 +68,8 @@ async def take_case(
         raise NOT_FOUND from None
     except service.CaseAlreadyResolvedError:
         raise RESOLVED from None
+    except service.CaseExpiredError:
+        raise EXPIRED from None
     except service.CaseTakenError as error:
         raise _taken(error) from None
 
@@ -77,6 +84,8 @@ async def give_back_case(
         raise NOT_FOUND from None
     except service.CaseAlreadyResolvedError:
         raise RESOLVED from None
+    except service.CaseExpiredError:
+        raise EXPIRED from None
     except service.CaseNotYoursError:
         raise HTTPException(
             status.HTTP_409_CONFLICT, "You don't have this case any more."
@@ -137,6 +146,8 @@ async def _resolve(
         raise NOT_FOUND from None
     except service.CaseAlreadyResolvedError:
         raise RESOLVED from None
+    except service.CaseExpiredError:
+        raise EXPIRED from None
     except service.CaseTakenError as error:
         raise _taken(error) from None
     except PaymentsStoppedError:

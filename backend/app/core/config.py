@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     decisions_per_second: int = Field(default=100, ge=1)
     # A case someone has taken is free again this long after they took it or last added a note.
     case_take_hours: int = Field(default=2, ge=1, le=24)
+    # A held payment that nobody has decided on by then doesn't go ahead. For new ones only.
+    case_decide_hours: int = Field(default=24, ge=1, le=168)
     # Where the dashboard is served. Browser writes from anywhere else are refused.
     allowed_origins: list[str] = ["http://localhost:3000", "http://127.0.0.1:3000"]
 

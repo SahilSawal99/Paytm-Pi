@@ -15,7 +15,8 @@ from app.models import Customer, CustomerDevice, Decision, Event
 from app.services import results as service
 from tests.test_dashboard_api import HELD_AMOUNT, send
 from tests.test_extra_checks import go_ahead
-from tests.test_payment_reviews import mark, report
+from tests.test_held_payments import answer, decided
+from tests.test_payment_reviews import detail, mark, report
 from tests.test_payment_stops import stop
 
 pytestmark = pytest.mark.usefixtures("seeded")
@@ -124,6 +125,11 @@ async def test_every_combination_is_counted_once(
     await report(client, approved, "fraud")  # staff let it go, and were wrong
     rejected = await resolve(client, analyst, held + 6, "reject")
     await mark(analyst, rejected, "genuine")
+    # Staff let this one go too, but the customer stopped it before the payment system asked.
+    released = await resolve(client, analyst, held + 8, "approve")
+    await stop(client, (await detail(analyst, released))["customer_id"])
+    assert await answer(client, released) == ("approved", False)
+    await report(client, released, "fraud")
 
     # Blocked.
     mule = customer()
@@ -131,6 +137,11 @@ async def test_every_combination_is_counted_once(
     await analyst.post(f"/api/accounts/{mule}/review", json={"verdict": "mule", "note": "x"})
     await report(client, await send(client, mule, amount_paise=105), "fraud")
     await send(client, mule, amount_paise=106)  # waiting
+    # Approving one only says it was genuine. So this fraud was stopped after all.
+    for amount in (109, 110):
+        blocked = await send(client, mule, amount_paise=amount)
+        await decided(analyst, blocked, "approve")
+    await report(client, blocked, "fraud")
 
     # Blocked by the customer's own stop. The last is one that a rule would have held.
     stopped = customer()
@@ -144,15 +155,17 @@ async def test_every_combination_is_counted_once(
     assert found.pop("half_decided_in_ms") > 0
     assert found.pop("almost_all_decided_in_ms") > 0
     assert found == {
-        "payments": 27,
-        "fraud_stopped": total(held + 2, held + 3, 105),
+        "payments": 30,
+        "fraud_stopped": total(held + 2, held + 3, held + 8, 105, 110),
         "fraud_stopped_by_check": total(checked + 5, checked + 6, checked + 12),
         "fraud_passed_check": total(checked + 3),
         "fraud_check_unknown": total(checked + 1),
         "fraud_allowed": total(101),
         "fraud_approved": total(held + 5),
-        "genuine": total(102, 103, 104, checked + 2, checked + 4, checked + 7, held + 4, held + 6),
-        "genuine_stopped": total(held + 4, held + 6, checked + 7),
+        "genuine": total(
+            102, 103, 104, 109, checked + 2, checked + 4, checked + 7, held + 4, held + 6
+        ),
+        "genuine_stopped": total(held + 4, held + 6, checked + 7, 109),
         "waiting": total(held + 1, 106),
         "waiting_after_check": total(checked + 8, checked + 9),
         "stopped_by_customer": total(107, 108, held + 7, checked + 10, checked + 11),
@@ -162,9 +175,9 @@ async def test_every_combination_is_counted_once(
     def counts(name: str) -> tuple[int, int, int]:
         return rules[name]["fraud"], rules[name]["genuine"], rules[name]["waiting"]
 
-    assert counts("New device, large amount") == (3, 2, 1)
+    assert counts("New device, large amount") == (4, 2, 1)
     assert counts("High amount") == (6, 3, 3)
-    assert counts("Confirmed mule") == (1, 0, 1)
+    assert counts("Confirmed mule") == (2, 1, 1)
     assert counts("Too many payments") == (0, 0, 0)  # on, but matched nothing
     # Only payments have verdicts, so other rules can't be judged.
     assert "Many accounts on one device" not in rules

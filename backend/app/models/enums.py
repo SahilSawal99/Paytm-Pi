@@ -37,6 +37,17 @@ class CaseStatus(StrEnum):
     OPEN = "open"
     APPROVED = "approved"
     REJECTED = "rejected"
+    # Nobody decided in time. Worked out and never saved: see case_status.py.
+    EXPIRED = "expired"
+
+
+class StaffDecision(StrEnum):
+    """What the payment system hears about a payment that it holds."""
+
+    WAITING = "waiting"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    EXPIRED = "expired"
 
 
 class TakenBy(StrEnum):

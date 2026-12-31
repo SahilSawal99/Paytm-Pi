@@ -473,12 +473,15 @@ async def test_rule_tests_leave_stopped_payments_out(
 ) -> None:
     """Whatever the rules said, they would have been blocked."""
     amount = 1_950_007  # no other test uses it
+    rule_id = (await admin.get("/api/rules")).json()[0]["id"]
+    tests = [draft(amount), draft(amount, rule_id=rule_id)]
+    # Without the rule that is edited, other tests' payments may change too.
+    others = [(await run(admin, test))["changed"] for test in tests]
     await send(client, customer, amount_paise=amount)
     await stop(client, customer)
     await send(client, customer, amount_paise=amount)
-    rule_id = (await admin.get("/api/rules")).json()[0]["id"]
-    for changes in ({}, {"rule_id": rule_id}):
-        result = await run(admin, draft(amount, **changes))
-        assert (result["matched"], result["changed"]) == (1, 1)
+    for test, before in zip(tests, others, strict=True):
+        result = await run(admin, test)
+        assert (result["matched"], result["changed"] - before) == (1, 1)
         assert result["changes"][0]["before"] == "allow"
         assert result["verdicts"]["matched_waiting"] == 0
