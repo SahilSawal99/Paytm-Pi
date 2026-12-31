@@ -26,10 +26,11 @@ async def list_transactions(
     verdict: PaymentVerdict | None = None,
     check: CheckEnd | None = None,
     customer: Annotated[str | None, Query(max_length=100, pattern=r"^[^\x00]*$")] = None,
+    device: Annotated[str | None, Query(max_length=100, pattern=r"^[^\x00]*$")] = None,
     range: TimeRange = TimeRange.ALL,
 ) -> Page[TransactionSummary]:
-    """Newest first. `customer` matches the start of the customer ID, and `check` leaves only
-    payments that got an extra check that ended like this."""
+    """Newest first. `customer` matches the start of the customer ID, but `device` the whole ID of
+    a device. `check` leaves only payments that got an extra check that ended like this."""
     return await service.list_transactions(
         session,
         page,
@@ -38,6 +39,7 @@ async def list_transactions(
         verdict=verdict,
         check=check,
         customer=customer,
+        device=device,
         time_range=range,
     )
 

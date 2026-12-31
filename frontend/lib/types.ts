@@ -7,6 +7,7 @@ export type CaseStatus = "open" | "approved" | "rejected";
 export type RuleCategory =
   "account_takeover" | "promo_abuse" | "transaction_fraud" | "mule_account";
 export type AccountVerdict = "mule" | "cleared";
+export type DeviceVerdict = "fraud" | "cleared";
 export type PaymentVerdict = "fraud" | "genuine";
 export type CheckResult = "passed" | "failed" | "no_answer";
 export type Operator = "lt" | "lte" | "gt" | "gte" | "eq" | "ne";
@@ -249,6 +250,38 @@ export type AccountNetwork = {
   senders_total: number;
   receivers: AccountLink[];
   receivers_total: number;
+};
+
+export type DeviceSummary = {
+  device_id: string;
+  verdict: DeviceVerdict | null;
+  customers: number;
+  /** How many of them had a payment from it that turned out to be fraud. */
+  customers_with_fraud_30d: number;
+  first_used_at: string;
+  last_used_at: string;
+};
+
+export type DeviceDetail = DeviceSummary & {
+  /** First used it more than 30 days ago, so it may be their own phone. */
+  long_time_customers: number;
+  /** At most 50, those with the most fraud first. */
+  used_by: {
+    customer_id: string;
+    first_used_at: string;
+    last_used_at: string;
+    payments: number;
+    fraud_payments: number;
+  }[];
+  /** Newest first. */
+  reviews: {
+    device_id: string;
+    verdict: DeviceVerdict;
+    note: string;
+    reviewed_by: string;
+    created_at: string;
+    expires_at: string | null;
+  }[];
 };
 
 export type Condition = { field: string; op: Operator; value: number };

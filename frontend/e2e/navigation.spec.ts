@@ -31,6 +31,7 @@ test("pages from the menu are loaded before they are chosen", async ({
     "Cases",
     "Alerts",
     "Accounts",
+    "Devices",
     "Rules",
     "Results",
     "Audit log",

@@ -20,6 +20,7 @@ import {
   CASE_STATUSES,
   CHECK_ENDS,
   CHECK_RESULTS,
+  DEVICE_VERDICTS,
   OUTCOMES,
   PAYMENT_VERDICTS,
   SLACK_STATUSES,
@@ -27,6 +28,7 @@ import {
 import type {
   AccountVerdict,
   CaseStatus,
+  DeviceVerdict,
   ExtraCheck,
   Outcome,
   PaymentVerdict,
@@ -73,6 +75,16 @@ export function VerdictBadge({
     <Badge className={cn("gap-1", className)}>
       <Icon aria-hidden="true" />
       {VERDICTS[verdict]}
+    </Badge>
+  );
+}
+
+export function DeviceVerdictBadge({ verdict }: { verdict: DeviceVerdict }) {
+  const { icon: Icon, className } = VERDICT_STYLES[verdict];
+  return (
+    <Badge className={cn("gap-1", className)}>
+      <Icon aria-hidden="true" />
+      {DEVICE_VERDICTS[verdict]}
     </Badge>
   );
 }

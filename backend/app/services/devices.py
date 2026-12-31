@@ -6,6 +6,7 @@ client sends, so one that gets a new ID isn't recognised.
 
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 from fastapi import Request
 from sqlalchemy import Select, func, or_, select
@@ -40,10 +41,7 @@ async def review_device(
     note: str,
 ) -> DeviceReviewResponse:
     """Save a verdict. Earlier ones stay as history, and payments use the new one at once."""
-    device_id = await session.scalar(select(Device.id).where(Device.external_ref == device_ref))
-    if device_id is None:
-        raise DeviceNotFoundError
-
+    device_id = await find_device(session, device_ref)
     review = DeviceReview(
         device_id=device_id,
         verdict=verdict,
@@ -75,6 +73,13 @@ async def review_device(
     return response
 
 
+async def find_device(session: AsyncSession, device_ref: str) -> UUID:
+    device_id = await session.scalar(select(Device.id).where(Device.external_ref == device_ref))
+    if device_id is None:
+        raise DeviceNotFoundError
+    return device_id
+
+
 def current_verdict(device_id: Any) -> Select[tuple[str | None]]:
     """The latest verdict. An expired one means no verdict, not the one before it."""
     latest = (
@@ -89,25 +94,30 @@ def current_verdict(device_id: Any) -> Select[tuple[str | None]]:
     )
 
 
-def others_with_fraud(device_id: Any, customer_id: Any, since: Any) -> Select[int]:
-    """How many other customers had a payment from this device that turned out to be fraud.
-
-    Not the customer's own fraud, or a victim would be checked again and again on their own phone.
-    """
+def customers_with_fraud(since: Any) -> Select[int]:
+    """How many customers had a payment that turned out to be fraud. For all devices together."""
     return (
         select(func.count(Event.customer_id.distinct()))
         .select_from(PaymentReview)
         .join(Decision, Decision.id == PaymentReview.decision_id)
         .join(Event, Event.id == Decision.event_id)
         .where(
-            # These three find the few that matter with the index. A payment comes before its
-            # verdict, so no recent payment is left out.
-            PaymentReview.device_id == device_id,
+            # With the device, these two find the few that matter with the index. A payment comes
+            # before its verdict, so no recent payment is left out.
             PaymentReview.verdict == PaymentVerdict.FRAUD,
             PaymentReview.created_at > since,
             Event.received_at > since,
-            Event.customer_id != customer_id,
             # The latest verdict decides. Someone may have found out later that it was genuine.
             marked_as_fraud(PaymentReview.decision_id),
         )
+    )
+
+
+def others_with_fraud(device_id: Any, customer_id: Any, since: Any) -> Select[int]:
+    """How many other customers had such a payment from this device.
+
+    Not the customer's own fraud, or a victim would be checked again and again on their own phone.
+    """
+    return customers_with_fraud(since).where(
+        PaymentReview.device_id == device_id, Event.customer_id != customer_id
     )

@@ -25,7 +25,7 @@ test("an analyst follows a held payment to its account and reviews it", async ({
   await page.goto(`/transactions/${held.decision_id}`);
   await page.getByRole("link", { name: "Go to case" }).click();
   await expect(page.getByText("Money passed on quickly")).toBeVisible();
-  await page.getByRole("link", { name: account }).click();
+  await page.getByRole("link", { name: account, exact: true }).click();
 
   await expect(page.getByRole("heading", { name: account })).toBeVisible();
   await expect(page.getByText("₹30,000")).toBeVisible();

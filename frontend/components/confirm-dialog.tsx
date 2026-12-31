@@ -28,7 +28,7 @@ export function ConfirmDialog({
 }: {
   trigger: React.ReactNode;
   title: string;
-  description: string;
+  description: React.ReactNode;
   confirmLabel: string;
   /** False while something in the dialog still has to be filled in. */
   ready?: boolean;

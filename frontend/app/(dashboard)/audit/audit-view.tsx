@@ -21,6 +21,7 @@ const CATEGORIES = {
   rule: "Rule changes",
   case: "Case actions",
   account: "Account actions",
+  device: "Device actions",
   payment: "Payment verdicts",
 };
 

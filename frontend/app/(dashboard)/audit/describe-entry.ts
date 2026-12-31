@@ -1,4 +1,9 @@
-import { accountPath, formatDateTime, formatPaise } from "@/lib/format";
+import {
+  accountPath,
+  devicePath,
+  formatDateTime,
+  formatPaise,
+} from "@/lib/format";
 import type { AuditEntry } from "@/lib/types";
 
 const CHANGED: Record<string, string> = {
@@ -23,6 +28,7 @@ export function describeEntry({
   const caseLink = { href: `/cases/${target_id}` };
   const transaction = { href: `/transactions/${target_id}` };
   const account = { href: accountPath(String(details.account_id)) };
+  const device = { href: devicePath(String(details.device_id)) };
   const payment = () =>
     `${formatPaise(Number(details.amount_paise))} from ${details.customer_id}`;
 
@@ -115,6 +121,13 @@ export function describeEntry({
         text: `Allowed payments from ${details.account_id} again`,
         ...account,
       };
+    case "device.marked_fraud":
+      return {
+        text: `Marked device ${details.device_id} as used for fraud`,
+        ...device,
+      };
+    case "device.cleared":
+      return { text: `Cleared device ${details.device_id}`, ...device };
     case "payment.marked_fraud":
       return { text: `Marked as fraud: ${payment()}`, ...transaction };
     case "payment.marked_genuine":

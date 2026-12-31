@@ -5,6 +5,7 @@ import { DateTime } from "@/components/date-time";
 import { Link } from "@/components/link";
 import { PageHeader } from "@/components/page-header";
 import { QueryView } from "@/components/query-view";
+import { Reviews } from "@/components/reviews";
 import { Stat } from "@/components/stat";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { accountPath, formatNumber, formatPaise, passedOn } from "@/lib/format";
@@ -75,7 +76,11 @@ export function AccountView({ id }: { id: string }) {
             <Network id={id} />
             <div className="grid items-start gap-4 lg:grid-cols-2">
               <PaymentStops stops={data.payment_stops} />
-              <Reviews reviews={data.reviews} />
+              <Reviews
+                reviews={data.reviews}
+                labels={ACCOUNT_VERDICTS}
+                empty="Nobody has reviewed this account yet."
+              />
             </div>
           </div>
         )}
@@ -113,48 +118,6 @@ function PaymentStops({ stops }: { stops: AccountDetail["payment_stops"] }) {
                 <p className="mt-1 text-muted-foreground">
                   {stop.changed_by ?? "The customer, in their app"},{" "}
                   <DateTime value={stop.created_at} />
-                </p>
-              </li>
-            ))}
-          </ul>
-        )}
-      </CardContent>
-    </Card>
-  );
-}
-
-function Reviews({ reviews }: { reviews: AccountDetail["reviews"] }) {
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>
-          <h2>Reviews</h2>
-        </CardTitle>
-      </CardHeader>
-      <CardContent>
-        {reviews.length === 0 ? (
-          <p className="text-muted-foreground">
-            Nobody has reviewed this account yet.
-          </p>
-        ) : (
-          <ul className="space-y-3">
-            {reviews.map((review) => (
-              <li
-                key={review.created_at}
-                className="rounded-lg bg-muted p-3 text-sm"
-              >
-                <p className="font-medium">
-                  {ACCOUNT_VERDICTS[review.verdict]}
-                  {review.expires_at && (
-                    <>
-                      {" "}
-                      until <DateTime value={review.expires_at} />
-                    </>
-                  )}
-                </p>
-                <p className="break-words whitespace-pre-wrap">{review.note}</p>
-                <p className="mt-1 text-muted-foreground">
-                  {review.reviewed_by}, <DateTime value={review.created_at} />
                 </p>
               </li>
             ))}

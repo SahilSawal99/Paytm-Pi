@@ -51,18 +51,22 @@ async def list_transactions(
     verdict: PaymentVerdict | None,
     check: CheckEnd | None,
     customer: str | None,
+    device: str | None,
     time_range: TimeRange,
 ) -> Page[TransactionSummary]:
     # Which ones to show. Joins only what the filters need, because this goes through all of them,
     # and the page asks again every few seconds.
     found = select(Decision.id)
-    if type or check or customer:
+    if type or check or customer or device:
         found = found.join(Event, Event.id == Decision.event_id)
     if type:
         found = found.where(Event.type == type)
     if outcome:
         found = found.where(Decision.outcome == outcome)
-    if verdict:
+    if verdict and device:
+        # A device has few payments, so looking up each one is faster than finding them all.
+        found = found.where(latest_verdict(Decision.id) == verdict)
+    elif verdict:
         found = found.where(
             Decision.id.in_(
                 select(LATEST_VERDICTS.c.decision_id).where(LATEST_VERDICTS.c.verdict == verdict)
@@ -74,6 +78,9 @@ async def list_transactions(
         found = found.join(Customer, Customer.id == Event.customer_id).where(
             Customer.external_ref.startswith(customer, autoescape=True)
         )
+    if device:
+        device_id = select(Device.id).where(Device.external_ref == device).scalar_subquery()
+        found = found.where(Event.device_id == device_id)
     if time_range.length:
         found = found.where(Decision.created_at > func.now() - time_range.length)
     total = await session.scalar(found.with_only_columns(func.count(), maintain_column_froms=True))

@@ -54,6 +54,18 @@ export function formatValue(value: number, unit: Unit): string {
 export const accountPath = (id: string) =>
   `/accounts/${encodeURIComponent(id)}`;
 
+/** The same for a device. */
+export const devicePath = (id: string) => `/devices/${encodeURIComponent(id)}`;
+
+/** IDs such as "name@bank" arrive encoded. An impossible one is left to say it's unknown. */
+export function idFromPath(id: string): string {
+  try {
+    return decodeURIComponent(id);
+  } catch {
+    return id;
+  }
+}
+
 /** "80%", or a dash when nothing came in to pass on. */
 export const passedOn = (account: AccountSummary) =>
   account.received_24h_paise === 0

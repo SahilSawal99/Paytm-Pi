@@ -8,6 +8,7 @@ import {
   ScrollText,
   Settings,
   SlidersHorizontal,
+  Smartphone,
   Target,
   Users,
 } from "lucide-react";
@@ -23,6 +24,7 @@ const LINKS = [
   { href: "/cases", label: "Cases", icon: FolderSearch },
   { href: "/alerts", label: "Alerts", icon: Bell },
   { href: "/accounts", label: "Accounts", icon: Users },
+  { href: "/devices", label: "Devices", icon: Smartphone },
   { href: "/rules", label: "Rules", icon: SlidersHorizontal },
   { href: "/results", label: "Results", icon: Target },
   { href: "/audit", label: "Audit log", icon: ScrollText, adminOnly: true },

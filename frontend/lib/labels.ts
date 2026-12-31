@@ -3,6 +3,7 @@ import type {
   AlertKind,
   CaseStatus,
   CheckResult,
+  DeviceVerdict,
   EventType,
   Operator,
   Outcome,
@@ -39,6 +40,11 @@ export const CASE_STATUSES: Record<CaseStatus, string> = {
 
 export const ACCOUNT_VERDICTS: Record<AccountVerdict, string> = {
   mule: "Confirmed mule",
+  cleared: "Cleared",
+};
+
+export const DEVICE_VERDICTS: Record<DeviceVerdict, string> = {
+  fraud: "Used for fraud",
   cleared: "Cleared",
 };
 

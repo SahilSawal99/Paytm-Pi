@@ -18,7 +18,7 @@ export function NoteDialog({
   onSave: (note: string) => Promise<unknown>;
   trigger: React.ReactNode;
   title: string;
-  description: string;
+  description: React.ReactNode;
   confirmLabel: string;
 }) {
   const queryClient = useQueryClient();

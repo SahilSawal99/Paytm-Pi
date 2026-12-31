@@ -36,13 +36,14 @@ export async function sendPayment(
   customer: string,
   rupees: number,
   payee = "payee_7",
+  device = `dev_${customer}`,
 ): Promise<{ decision_id: string; outcome: string }> {
   const response = await request.post(`${E2E_API_URL}/v1/decisions`, {
     headers: { "X-API-Key": E2E_API_KEY, "Idempotency-Key": randomUUID() },
     data: {
       type: "payment",
       customer_id: customer,
-      device_id: `dev_${customer}`,
+      device_id: device,
       amount_paise: rupees * 100,
       payee_id: payee,
       occurred_at: new Date().toISOString(),

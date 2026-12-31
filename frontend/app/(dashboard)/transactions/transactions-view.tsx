@@ -2,21 +2,12 @@
 
 import { Search } from "lucide-react";
 
-import {
-  ExtraCheckBadge,
-  OutcomeBadge,
-  VerdictBadge,
-} from "@/components/badges";
-import { DateTime } from "@/components/date-time";
 import { FilterSelect } from "@/components/filter-select";
-import { Link } from "@/components/link";
 import { PageHeader } from "@/components/page-header";
-import { PagedTable } from "@/components/paged-table";
 import { QueryView } from "@/components/query-view";
+import { TransactionsTable } from "@/components/transactions-table";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { TableCell, TableHead, TableRow } from "@/components/ui/table";
-import { formatPaise } from "@/lib/format";
 import {
   CHECK_ENDS,
   EVENT_TYPES,
@@ -123,7 +114,7 @@ export function TransactionsView() {
 
       <QueryView query={query}>
         {(data) => (
-          <PagedTable
+          <TransactionsTable
             data={data}
             onPage={(page) => filters.update({ page: String(page) })}
             empty={
@@ -136,51 +127,6 @@ export function TransactionsView() {
                 </p>
               )
             }
-            header={
-              <TableRow>
-                <TableHead>Received</TableHead>
-                <TableHead>Type</TableHead>
-                <TableHead>Customer</TableHead>
-                <TableHead className="text-right">Amount</TableHead>
-                <TableHead>Decision</TableHead>
-                <TableHead>Verdict</TableHead>
-              </TableRow>
-            }
-            row={(item) => (
-              <TableRow key={item.decision_id} className="relative">
-                <TableCell>
-                  <DateTime value={item.received_at} />
-                </TableCell>
-                <TableCell>{EVENT_TYPES[item.type]}</TableCell>
-                <TableCell className="max-w-60 truncate">
-                  <Link
-                    href={`/transactions/${item.decision_id}`}
-                    title={item.customer_id}
-                    // Stretched, so the whole row is clickable.
-                    className="text-link after:absolute after:inset-0 hover:underline"
-                  >
-                    {item.customer_id}
-                  </Link>
-                </TableCell>
-                <TableCell className="text-right tabular-nums">
-                  {item.amount_paise === null
-                    ? "–"
-                    : formatPaise(item.amount_paise)}
-                </TableCell>
-                <TableCell>
-                  <span className="flex items-center gap-1.5">
-                    <OutcomeBadge outcome={item.outcome} />
-                    {item.type === "payment" &&
-                      item.outcome === "challenge" && (
-                        <ExtraCheckBadge check={item.extra_check} />
-                      )}
-                  </span>
-                </TableCell>
-                <TableCell>
-                  {item.verdict ? <VerdictBadge verdict={item.verdict} /> : "–"}
-                </TableCell>
-              </TableRow>
-            )}
           />
         )}
       </QueryView>

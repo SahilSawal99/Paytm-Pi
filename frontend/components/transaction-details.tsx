@@ -4,7 +4,12 @@ import { ExtraCheck } from "@/components/extra-check";
 import { Link } from "@/components/link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { UsualPayments } from "@/components/usual-payments";
-import { accountPath, formatPaise, formatValue } from "@/lib/format";
+import {
+  accountPath,
+  devicePath,
+  formatPaise,
+  formatValue,
+} from "@/lib/format";
 import { EVENT_TYPES } from "@/lib/labels";
 import type { TransactionDetail } from "@/lib/types";
 import { withQuery } from "@/lib/use-url-filters";
@@ -18,8 +23,11 @@ export function transactionTitle(
 }
 
 /** Whether the customer had failed or not answered extra checks when this payment came in. */
-export const hadFailedChecks = ({ facts }: TransactionDetail) =>
-  facts.some((fact) => fact.name === "checks_not_passed_24h" && fact.value > 0);
+export const hadFailedChecks = (transaction: TransactionDetail) =>
+  saw(transaction, "checks_not_passed_24h");
+
+const saw = ({ facts }: TransactionDetail, name: string) =>
+  facts.some((fact) => fact.name === name && fact.value > 0);
 
 export function TransactionDetails({
   transaction,
@@ -59,17 +67,28 @@ export function TransactionDetails({
               ))}
             </ul>
           )}
-          {hadFailedChecks(transaction) && (
-            <Link
-              href={withQuery("/transactions", {
-                customer: transaction.customer_id,
-                outcome: "challenge",
-              })}
-              className="mt-3 inline-block text-sm text-link hover:underline"
-            >
-              See this customer&apos;s extra checks
-            </Link>
-          )}
+          <div className="flex flex-wrap gap-x-6 text-sm">
+            {(saw(transaction, "fraud_device") ||
+              saw(transaction, "others_with_fraud_on_device_30d")) && (
+              <Link
+                href={devicePath(transaction.device_id)}
+                className="mt-3 text-link hover:underline"
+              >
+                See this device
+              </Link>
+            )}
+            {hadFailedChecks(transaction) && (
+              <Link
+                href={withQuery("/transactions", {
+                  customer: transaction.customer_id,
+                  outcome: "challenge",
+                })}
+                className="mt-3 text-link hover:underline"
+              >
+                See this customer&apos;s extra checks
+              </Link>
+            )}
+          </div>
         </CardContent>
       </Card>
 
@@ -98,7 +117,14 @@ export function TransactionDetails({
             items={{
               Type: EVENT_TYPES[transaction.type],
               Customer: <AccountLink id={transaction.customer_id} />,
-              Device: transaction.device_id,
+              Device: (
+                <Link
+                  href={devicePath(transaction.device_id)}
+                  className="text-link hover:underline"
+                >
+                  {transaction.device_id}
+                </Link>
+              ),
               Payee: transaction.payee_id && (
                 <AccountLink id={transaction.payee_id} />
               ),
@@ -186,6 +212,18 @@ function Verdicts({ transaction }: { transaction: TransactionDetail }) {
             ))}
           </ul>
         )}
+        {transaction.verdict === "fraud" && (
+          <p className="mt-3 text-sm">
+            If this was a stolen account, the thief may have used the same
+            device for others.{" "}
+            <Link
+              href={devicePath(transaction.device_id)}
+              className="text-link hover:underline"
+            >
+              See who else used it
+            </Link>
+          </p>
+        )}
       </CardContent>
     </Card>
   );
@@ -207,7 +245,9 @@ function Details({ items }: { items: Record<string, React.ReactNode> }) {
         .map(([label, value]) => (
           <div key={label} className="flex justify-between gap-4 py-2">
             <dt className="text-muted-foreground">{label}</dt>
-            <dd className="max-w-2/3 shrink-0 text-right break-words">{value}</dd>
+            <dd className="max-w-2/3 shrink-0 text-right break-words">
+              {value}
+            </dd>
           </div>
         ))}
     </dl>
