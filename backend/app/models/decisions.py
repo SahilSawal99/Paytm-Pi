@@ -63,6 +63,10 @@ class Case(Base):
             " AND (status = 'open') = (resolved_at IS NULL)",
             name="resolution",
         ),
+        CheckConstraint(
+            "(taken_by IS NULL) = (taken_until IS NULL) AND (status = 'open' OR taken_by IS NULL)",
+            name="taken",
+        ),
         Index(None, "status", "created_at"),
     )
 
@@ -71,6 +75,9 @@ class Case(Base):
     status: Mapped[str] = mapped_column(String(20), server_default=text("'open'"))
     resolved_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
     resolved_at: Mapped[datetime | None]
+    # Who is working on it. Only until then, and only while they can sign in: see is_holder().
+    taken_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
+    taken_until: Mapped[datetime | None]
     created_at: Mapped[CreatedAt]
 
 

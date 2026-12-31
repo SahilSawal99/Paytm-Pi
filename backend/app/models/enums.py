@@ -39,6 +39,13 @@ class CaseStatus(StrEnum):
     REJECTED = "rejected"
 
 
+class TakenBy(StrEnum):
+    """For finding open cases."""
+
+    ME = "me"
+    NOBODY = "nobody"
+
+
 class AccountVerdict(StrEnum):
     MULE = "mule"
     CLEARED = "cleared"

@@ -31,6 +31,8 @@ class Settings(BaseSettings):
     cookie_secure: bool = True
     # For each API key: this many at once, then this many every second.
     decisions_per_second: int = Field(default=100, ge=1)
+    # A case someone has taken is free again this long after they took it or last added a note.
+    case_take_hours: int = Field(default=2, ge=1, le=24)
     # Where the dashboard is served. Browser writes from anywhere else are refused.
     allowed_origins: list[str] = ["http://localhost:3000", "http://127.0.0.1:3000"]
 

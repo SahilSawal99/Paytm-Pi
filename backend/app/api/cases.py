@@ -3,17 +3,18 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
-from app.api.dependencies import CurrentUser, SessionDep
+from app.api.dependencies import CurrentUser, SessionDep, SettingsDep
 from app.models import User
-from app.models.enums import CaseStatus, Outcome
+from app.models.enums import CaseStatus, Outcome, TakenBy
 from app.schemas.common import Page, PageParams
-from app.schemas.dashboard import CaseDetail, CaseNoteCreate, CaseSummary
+from app.schemas.dashboard import CaseDetail, CaseNoteCreate, CaseSummary, CaseTake
 from app.services import cases as service
 from app.services.payment_stops import PaymentsStoppedError
 
 router = APIRouter(prefix="/cases", tags=["cases"])
 
 NOT_FOUND = HTTPException(status.HTTP_404_NOT_FOUND, "This case doesn't exist.")
+RESOLVED = HTTPException(status.HTTP_409_CONFLICT, "Someone has already resolved this case.")
 
 
 @router.get("")
@@ -23,9 +24,12 @@ async def list_cases(
     page: Annotated[PageParams, Depends()],
     status: CaseStatus | None = None,
     outcome: Outcome | None = None,
+    taken: TakenBy | None = None,
 ) -> Page[CaseSummary]:
-    """Open cases come longest wait first, anything else newest first."""
-    return await service.list_cases(session, page, status=status, outcome=outcome)
+    """Open cases come longest wait first, anything else newest first. Only open cases are taken."""
+    return await service.list_cases(
+        session, page, user, status=status, outcome=outcome, taken=taken
+    )
 
 
 @router.get("/{case_id}")
@@ -34,6 +38,49 @@ async def get_case(case_id: UUID, user: CurrentUser, session: SessionDep) -> Cas
         return await service.get_case(session, case_id)
     except service.CaseNotFoundError:
         raise NOT_FOUND from None
+
+
+@router.post("/{case_id}/take")
+async def take_case(
+    case_id: UUID,
+    body: CaseTake,
+    request: Request,
+    user: CurrentUser,
+    session: SessionDep,
+    settings: SettingsDep,
+) -> CaseDetail:
+    """Nothing changes for someone who already has it."""
+    try:
+        return await service.take_case(
+            session,
+            request,
+            user,
+            case_id,
+            hours=settings.case_take_hours,
+            take_over_from=body.take_over_from,
+        )
+    except service.CaseNotFoundError:
+        raise NOT_FOUND from None
+    except service.CaseAlreadyResolvedError:
+        raise RESOLVED from None
+    except service.CaseTakenError as error:
+        raise _taken(error) from None
+
+
+@router.post("/{case_id}/give-back")
+async def give_back_case(
+    case_id: UUID, request: Request, user: CurrentUser, session: SessionDep
+) -> CaseDetail:
+    try:
+        return await service.give_back_case(session, request, user, case_id)
+    except service.CaseNotFoundError:
+        raise NOT_FOUND from None
+    except service.CaseAlreadyResolvedError:
+        raise RESOLVED from None
+    except service.CaseNotYoursError:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "You don't have this case any more."
+        ) from None
 
 
 @router.post("/{case_id}/approve")
@@ -57,12 +104,22 @@ async def add_note(
     request: Request,
     user: CurrentUser,
     session: SessionDep,
+    settings: SettingsDep,
 ) -> CaseDetail:
-    """Notes can be added after a case is resolved, too."""
+    """Anyone can add one, also after the case is resolved."""
     try:
-        return await service.add_note(session, request, user, case_id, body.body)
+        return await service.add_note(
+            session, request, user, case_id, body.body, hours=settings.case_take_hours
+        )
     except service.CaseNotFoundError:
         raise NOT_FOUND from None
+
+
+def _taken(error: service.CaseTakenError) -> HTTPException:
+    return HTTPException(
+        status.HTTP_409_CONFLICT,
+        f"{error.holder} has taken this case. To work on it, take it over from them first.",
+    )
 
 
 async def _resolve(
@@ -79,9 +136,9 @@ async def _resolve(
     except service.CaseNotFoundError:
         raise NOT_FOUND from None
     except service.CaseAlreadyResolvedError:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, "Someone has already resolved this case."
-        ) from None
+        raise RESOLVED from None
+    except service.CaseTakenError as error:
+        raise _taken(error) from None
     except PaymentsStoppedError:
         raise HTTPException(
             status.HTTP_409_CONFLICT,

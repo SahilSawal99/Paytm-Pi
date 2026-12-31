@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.models.enums import (
     CaseStatus,
@@ -135,6 +135,8 @@ class CaseSummary(BaseModel):
     created_at: datetime
     resolved_by: str | None
     resolved_at: datetime | None
+    # Who is working on it now.
+    taken_by: str | None
 
 
 class CaseNoteResponse(BaseModel):
@@ -150,6 +152,9 @@ class CaseDetail(BaseModel):
     created_at: datetime
     resolved_by: str | None
     resolved_at: datetime | None
+    # Who is working on it now, and when it is free again unless they add a note.
+    taken_by: str | None
+    taken_until: datetime | None
     transaction: TransactionDetail
     # Whether the customer's payments are stopped now. If so, the payment can't be approved.
     payments_stopped: bool
@@ -160,6 +165,13 @@ class CaseNoteCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     body: NoteText
+
+
+class CaseTake(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # Who has it, as shown on the page. Without this, a case that someone has is refused.
+    take_over_from: str | None = Field(default=None, max_length=320)
 
 
 class AuditEntry(BaseModel):
