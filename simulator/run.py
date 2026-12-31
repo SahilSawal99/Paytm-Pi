@@ -5,13 +5,13 @@
 """Send made-up events to RiskShield: ordinary customers, with fraud attacks mixed in.
 
     uv run simulator/run.py                   about 50 seconds of traffic
-    uv run simulator/run.py --normal 1000 --attacks 21 --rate 25
+    uv run simulator/run.py --normal 1000 --attacks 24 --rate 25
     uv run simulator/run.py --no-reports      leave it to you to say what was fraud
 
 Everything goes through the real POST /v1/decisions, so what you see is what the rules do. If the
 answer is an extra check, POST /v1/check-results says how it ended. A customer whose phone was
-stolen also stops their payments, with POST /v1/payment-stops. At the end it says which payments
-were fraud with POST /v1/reports, as victims do in real life.
+stolen also stops their payments, with POST /v1/payment-stops. Victims say which payments were fraud
+with POST /v1/reports, most of them only at the end.
 """
 
 import argparse
@@ -62,7 +62,8 @@ class Story:
     ends: tuple[str, ...] = ("passed",)
     # Each event is another try, so the rest aren't sent once one goes ahead.
     tries: bool = False
-    # One for each event that was sent. A stop gets "stop" and no ID, because it isn't decided on.
+    # One for each event that was sent. A stop gets "stop" and no ID, because it isn't decided on,
+    # and a report gets "report".
     outcomes: list[str] = field(default_factory=list)
     decision_ids: list[str] = field(default_factory=list)
     # Not if it was held or blocked, or if the extra check wasn't passed.
@@ -283,6 +284,22 @@ def emptied_account(rng: random.Random, customer: str, device: str) -> list[Even
     ]
 
 
+def several_accounts(rng: random.Random, customer: str, device: str) -> list[Event]:
+    """A thief takes over one account after another, always from the same device.
+
+    The victims are new customers and the payments too small for the other rules, so only the first
+    victim's report gives the thief away.
+    """
+    phone, thief = f"dev_{random_id()}", f"thief_{random_id()}"
+    victims = [f"victim_{random_id()}" for _ in range(rng.randint(4, 6))]
+    first, *others = [
+        [login(victim, phone, True), payment(victim, phone, rng.randint(12_000, 19_500), thief)]
+        for victim in victims
+    ]
+    return [*first, Event("report", victims[0], phone), *(event for two in others for event in two)]
+
+
+SEVERAL_ACCOUNTS = "Several stolen accounts"
 ATTACKS: dict[str, Behaviour] = {
     "Stolen account": stolen_account,
     "Password guessing": password_guessing,
@@ -291,6 +308,7 @@ ATTACKS: dict[str, Behaviour] = {
     "Unusually large payment": unusually_large,
     "Mule ring": mule_ring,
     "Emptied account": emptied_account,
+    SEVERAL_ACCOUNTS: several_accounts,
 }
 # How a thief's extra checks end, in turn for each kind. Some have the customer's phone, or trick
 # them into giving away the code.
@@ -302,8 +320,8 @@ TRIED_AGAIN = {"Unusually large payment", "Large purchase"}
 # Not one of the attacks above, because no rule notices it. Only the customer can. That's because
 # they are new, so there are no earlier payments to compare with.
 STOLEN_PHONE = "Stolen phone"
-# One of these for every 14 attacks.
-STOLEN_PHONE_EVERY = 14
+# One of these for every 16 attacks.
+STOLEN_PHONE_EVERY = 16
 
 
 def stolen_phone(rng: random.Random) -> list[Event]:
@@ -325,8 +343,11 @@ def stolen_phone(rng: random.Random) -> list[Event]:
     return [login(customer, phone, True), *before, Event("stop", customer, phone), *after]
 
 
-def plan(rng: random.Random, normal: int, attacks: int) -> list[Story]:
-    """Attack each kind in turn, on customers who take no part in the ordinary traffic."""
+def plan(rng: random.Random, normal: int, attacks: int, reports: bool = True) -> list[Story]:
+    """Attack each kind in turn, on customers who take no part in the ordinary traffic.
+
+    Without reports, no victim says anything during the run either.
+    """
     first_buyer = KNOWN_CUSTOMERS - BUYERS + 1
     first_target = first_buyer - TARGETS
     numbers = rng.sample(range(1, first_target), first_target - 1)
@@ -342,6 +363,8 @@ def plan(rng: random.Random, normal: int, attacks: int) -> list[Story]:
         if kind == "Unusually large payment" and "passed" not in thief_ends:
             customer = known(targets.pop())
         events = ATTACKS[kind](rng, *customer)
+        if not reports:
+            events = [event for event in events if event.type != "report"]
         stories.append(Story(events, attack=kind, ends=thief_ends, tries=kind in TRIED_AGAIN))
     for _ in range(0, attacks, STOLEN_PHONE_EVERY):
         stories.append(Story(stolen_phone(rng), attack=STOLEN_PHONE))
@@ -443,7 +466,12 @@ async def simulate(
     for story, event in shuffled(rng, stories):
         if story.done:
             continue
-        result = await send(client, api_key, event)
+        if event.type == "report":
+            # About the payment that the story has just sent.
+            await say(client, api_key, story.decision_ids[-1], "fraud")
+            result: dict[str, Any] = {"outcome": "report", "decision_id": "", "reasons": []}
+        else:
+            result = await send(client, api_key, event)
         outcome, decision_id, check = result["outcome"], result["decision_id"], None
         went_ahead = outcome not in STOPPED
         if outcome == "challenge":
@@ -458,9 +486,16 @@ async def simulate(
     return stories
 
 
+# What customers tell RiskShield, besides paying.
+SAYS = {
+    "stop": "The customer stops all their payments",
+    "report": "The customer reports their payment as fraud",
+}
+
+
 def describe(event: Event, result: dict[str, Any], check: str | None = None) -> str:
-    if event.type == "stop":
-        return f"{'':<19}{event.customer:<17}{'':>13}  The customer stops all their payments"
+    if event.type in SAYS:
+        return f"{'':<19}{event.customer:<17}{'':>13}  {SAYS[event.type]}"
     amount = rupees(event.fields["amount_paise"]) if event.type == "payment" else ""
     reasons = ", ".join(reason["rule"] for reason in result["reasons"])
     if check:
@@ -492,6 +527,13 @@ def summary(stories: list[Story]) -> str:
             "Payments from a new customer's stolen phone, which no rule notices:",
             f"  Got through before the customer stopped them  {total_text(passed)}",
             f"  Blocked after that                            {total_text(blocked)}",
+        ]
+    if several := [story for story in sent if story.attack == SEVERAL_ACCOUNTS]:
+        lines += [
+            "",
+            "Each of these devices was used for several stolen accounts. An extra check doesn't",
+            "stop a thief who passes it. To block a device, mark it as used for fraud on its page:",
+            *(f"  {story.events[0].device}  {got_through(story)}" for story in several),
         ]
     stopped = sum(story.disturbed for story in ordinary)
     lines += ["", f"Ordinary activity stopped by mistake: {stopped} of {len(ordinary)}"]
@@ -557,6 +599,12 @@ def payments(stories: list[Story]) -> list[Payment]:
     return found
 
 
+def got_through(story: Story) -> str:
+    paid = payments([story])
+    through = [one for one in paid if one.went_ahead]
+    return f"{total_text(through)} got through, of {len(paid)}"
+
+
 def total_text(paid: list[Payment]) -> str:
     amount = rupees(sum(one.amount_paise for one in paid))
     return f"{len(paid)} payment{'' if len(paid) == 1 else 's'}, {amount}"
@@ -570,8 +618,12 @@ async def report(client: httpx.AsyncClient, api_key: str, stories: list[Story]) 
     for paid in payments(stories):
         if paid.fraud or not paid.went_ahead:
             verdict = "fraud" if paid.fraud else "genuine"
-            body = {"decision_id": paid.decision_id, "verdict": verdict}
-            await post(client, "/v1/reports", {"X-API-Key": api_key}, body)
+            await say(client, api_key, paid.decision_id, verdict)
+
+
+async def say(client: httpx.AsyncClient, api_key: str, decision_id: str, verdict: str) -> None:
+    body = {"decision_id": decision_id, "verdict": verdict}
+    await post(client, "/v1/reports", {"X-API-Key": api_key}, body)
 
 
 FAILED_CHECK = "Failed or didn't answer the extra check"
@@ -613,15 +665,17 @@ def expected_text(stories: list[Story]) -> str:
         "",
         f"Fraud stopped in this run: {by_count:.1%} of payments, {by_amount:.1%} of the money.",
         "That's lower than the attacks caught above. Rapid payments and mule rings get several",
-        "payments through before a rule stops them. Promo farms make no payments, so they aren't",
-        "in Results. No rule notices a new customer's stolen phone, and what the customer stopped",
-        "is kept apart, because no rule stopped it.",
+        "payments through before a rule stops them, and a device used for several stolen accounts",
+        "is noticed only after the first report. Promo farms make no payments, so they aren't in",
+        "Results. No rule notices a new customer's stolen phone, and what the customer stopped is",
+        "kept apart, because no rule stopped it.",
     ]
     return "\n".join(text)
 
 
 NOT_REPORTED = """
-The fraud in this run wasn't reported, so Results counts what got through as genuine."""
+The fraud in this run wasn't reported, so Results counts what got through as genuine, and no rule
+noticed the devices that were used for several stolen accounts."""
 
 
 def read_api_key() -> str:
@@ -637,7 +691,7 @@ def read_api_key() -> str:
 
 async def run(args: argparse.Namespace) -> None:
     rng = random.Random(args.seed)  # noqa: S311  # made-up traffic, not a secret
-    stories = plan(rng, args.normal, args.attacks)
+    stories = plan(rng, args.normal, args.attacks, reports=args.reports)
     api_key, reported = read_api_key(), False
     async with httpx.AsyncClient(base_url=args.url, timeout=10) as client:
         try:
@@ -668,7 +722,7 @@ def main() -> None:
         "--normal", type=whole_number(0, 100_000), default=200, help="ordinary activities"
     )
     parser.add_argument(
-        "--attacks", type=whole_number(0, KNOWN_CUSTOMERS // 2), default=14, help="fraud attacks"
+        "--attacks", type=whole_number(0, KNOWN_CUSTOMERS // 2), default=16, help="fraud attacks"
     )
     parser.add_argument(
         "--rate", type=whole_number(1, 1000), default=10, help="events per second, at most"

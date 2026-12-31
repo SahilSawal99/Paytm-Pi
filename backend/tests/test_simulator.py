@@ -1,4 +1,4 @@
-"""The simulator, run against the real app. Every attack is caught, except by a thief who passes an
+"""The simulator, run against the real app. Every attack is caught, except by thieves who pass an
 extra check. Of the honest customers, only those with a rent deposit are stopped."""
 
 import importlib.util
@@ -48,20 +48,25 @@ async def test_what_a_run_catches_and_what_it_stops_by_mistake(
 ) -> None:
     await app.state.redis.set(COUNTING_SINCE_KEY, 0)
     rng = random.Random(7)  # noqa: S311
-    stories = simulator.plan(rng, normal=300, attacks=21)
+    stories = simulator.plan(rng, normal=300, attacks=24)
     lines: list[str] = []
     await simulator.simulate(client, API_KEY, stories, rng, show=lines.append)
 
     missed = [story for story in stories if story.attack and not story.caught]
     stopped = [story for story in stories if not story.attack and story.disturbed]
     deposits = [story for story in stories if story.lookalike == "Rent deposit"]
-    # The second of these three thieves passes the extra check.
+    # The second of three thieves passes the extra checks, for both kinds.
+    several = simulator.SEVERAL_ACCOUNTS
     assert [(story.attack, story.ends) for story in missed] == [
-        ("Unusually large payment", ("passed",))
+        ("Unusually large payment", ("passed",)),
+        (several, ("passed",)),
     ]
     # The other two try smaller amounts, until they are held.
-    failed = [story.outcomes for story in stories if story.checks and not any(story.checks)]
-    assert failed == [["challenge", "challenge", "challenge", "hold"]] * 2
+    failed = [story for story in stories if story.checks and not any(story.checks)]
+    large = [story.outcomes for story in failed if story.attack == "Unusually large payment"]
+    assert large == [["challenge", "challenge", "challenge", "hold"]] * 2
+    # Or they try another account, and get no further.
+    assert [story.attack for story in failed].count(several) == 2
     assert len(deposits) == 1
     assert stopped == deposits
     assert {outcome for story in deposits for outcome in story.outcomes} == {"hold"}
@@ -73,15 +78,20 @@ async def test_what_a_run_catches_and_what_it_stops_by_mistake(
     assert re.search(r"Unusually large payment +3 +2\n", summary)
     assert re.search(r"Mule ring +3 +3\n", summary)
     assert re.search(r"Emptied account +3 +3\n", summary)
+    assert re.search(r"Several stolen accounts +3 +2\n", summary)
     assert re.search(r"Busy shop, looks like a mule +0 of 2\n", summary)
     assert re.search(r"Shared bill, looks like a mule +0 of 2\n", summary)
     assert re.search(r"Rent deposit, looks like an emptied account +1 of 1\n", summary)
     assert re.search(r"Large purchase, looks like a large theft +0 of 1\n", summary)
+    # Every account after the first one.
+    checks = [len(story.checks) for story in stories if story.attack == several]
+    asked, passed = 7 + sum(checks), 1 + checks[1]
     assert re.search(
-        r"Extra checks +Asked +Passed\nThieves +7 +1\nHonest customers +1 +1\n", summary
+        rf"Extra checks +Asked +Passed\nThieves +{asked} +{passed}\nHonest customers +1 +1\n",
+        summary,
     )
     ends = [line.split("check: ")[1] for line in lines if "check: " in line]
-    assert sorted(ends) == ["failed"] * 6 + ["passed"] * 2
+    assert sorted(ends) == ["failed"] * (asked - passed) + ["passed"] * (passed + 1)
     assert simulator.NO_HISTORY not in summary
 
 
@@ -180,7 +190,7 @@ async def test_a_check_that_is_not_for_a_payment_is_not_reported(
 
 
 def test_half_of_the_thieves_and_most_buyers_pass_their_check(simulator: ModuleType) -> None:
-    stories = simulator.plan(random.Random(37), normal=1_000, attacks=28)  # noqa: S311
+    stories = simulator.plan(random.Random(37), normal=1_000, attacks=32)  # noqa: S311
 
     def checks(kind: str) -> list[tuple[str, ...]]:
         return [story.ends for story in stories if kind in (story.attack, story.lookalike)]
@@ -209,7 +219,7 @@ def test_some_customers_do_nothing_else(simulator: ModuleType) -> None:
             for story in stories
             if story.attack == "Unusually large payment" and story.ends == ("failed",)
         ]
-        for special, pool, count in ((bought, buyers, 5), (failed, targets, 7)):
+        for special, pool, count in ((bought, buyers, 5), (failed, targets, 6)):
             customers = [{event.customer for event in story.events} for story in special]
             assert len(customers) == len(set.union(*customers)) == count
             assert set.union(*customers) <= pool
@@ -290,6 +300,62 @@ async def test_only_the_customer_can_end_a_theft_from_their_phone(
         assert set(noticed[at + 1 :]) == {"block"}
 
 
+@pytest.mark.usefixtures("seeded")
+@pytest.mark.parametrize("ends", ["failed", "passed"])
+async def test_only_the_first_report_gives_a_thiefs_device_away(
+    simulator: ModuleType, client: AsyncClient, analyst: AsyncClient, ends: str
+) -> None:
+    """Many random examples, with and without the report."""
+    rng = random.Random(43)  # noqa: S311
+
+    async def run(events: list[Any]) -> Any:
+        story = simulator.Story(events, attack=simulator.SEVERAL_ACCOUNTS, ends=(ends,))
+        lines: list[str] = []
+        await simulator.simulate(client, API_KEY, [story], rng, show=lines.append)
+        return story, lines
+
+    for _ in range(10):
+        events = simulator.several_accounts(rng, "", "")
+        unnoticed, _ = await run([event for event in events if event.type != "report"])
+        assert set(unnoticed.outcomes) == {"allow"}
+        assert not unnoticed.caught
+
+        events = simulator.several_accounts(rng, "", "")
+        device, accounts = events[0].device, {event.customer for event in events}
+        assert {event.device for event in events} == {device}
+        story, lines = await run(events)
+        others = len(accounts) - 1
+        assert 3 <= others <= 5
+        assert story.outcomes == ["allow", "allow", "report", *["allow", "challenge"] * others]
+        assert "reports their payment as fraud" in lines[2]
+        reasons = {line.split("  ")[-1] for line in lines if line.startswith("challenge")}
+        assert reasons == {f"Recent fraud on this device. Extra check: {ends}"}
+        assert story.caught is (ends == "failed")
+
+        through = [paid for paid in simulator.payments([story]) if paid.went_ahead]
+        assert len(through) == (1 if ends == "failed" else others + 1)
+        text = f"  {device}  {simulator.total_text(through)} got through, of {others + 1}\n"
+        assert text in simulator.summary([story])
+
+        # Marking the device, as the summary suggests, stops both kinds of thieves.
+        body = {"verdict": "fraud", "note": "From the simulator"}
+        marked = await analyst.post(f"/api/devices/{device}/review", json=body)
+        assert marked.status_code == 201
+        again = simulator.payment(f"victim_{uuid4()}", device, 100)
+        assert (await simulator.send(client, API_KEY, again))["outcome"] == "block"
+
+
+def test_without_reports_no_victim_says_anything(simulator: ModuleType) -> None:
+    def types(**options: Any) -> list[str]:
+        rng = random.Random(47)  # noqa: S311
+        stories = simulator.plan(rng, normal=10, attacks=16, **options)
+        return [event.type for story in stories for event in story.events]
+
+    said = types()
+    assert said.count("report") == 2
+    assert types(reports=False) == [kind for kind in said if kind != "report"]
+
+
 def test_what_the_stop_saved_is_added_up(simulator: ModuleType) -> None:
     events = [
         simulator.payment("victim_1", "dev_1", 12_000),
@@ -324,8 +390,8 @@ def test_what_the_stop_saved_is_added_up(simulator: ModuleType) -> None:
     assert simulator.describe(events[1], {}).split()[:2] == ["victim_1", "The"]
 
 
-def test_there_is_one_stolen_phone_for_every_14_attacks(simulator: ModuleType) -> None:
-    for attacks, thefts in ((0, 0), (1, 1), (14, 1), (15, 2), (100, 8)):
+def test_there_is_one_stolen_phone_for_every_16_attacks(simulator: ModuleType) -> None:
+    for attacks, thefts in ((0, 0), (1, 1), (16, 1), (17, 2), (100, 7)):
         stories = simulator.plan(random.Random(1), normal=10, attacks=attacks)  # noqa: S311
         kinds = [story.attack for story in stories if story.attack]
         assert kinds.count(simulator.STOLEN_PHONE) == thefts
@@ -412,7 +478,7 @@ async def test_the_results_page_shows_what_the_simulator_expects(
 
     await app.state.redis.set(COUNTING_SINCE_KEY, 0)
     rng = random.Random(23)  # noqa: S311
-    stories = simulator.plan(rng, normal=101, attacks=14)
+    stories = simulator.plan(rng, normal=101, attacks=16)
     # Honest customers who are certain to be stopped by mistake.
     busy, big = (f"cust_{uuid4()}" for _ in range(2))
     stories += [
@@ -450,10 +516,13 @@ async def test_the_results_page_shows_what_the_simulator_expects(
     }
     # The comparison was about something in every line.
     assert all(expected.values())
-    # Without the reports, all of the fraud that got through passed for genuine.
+    # Without the reports at the end, the fraud that got through passed for genuine, except two
+    # payments that were reported during the run.
+    during = sum(story.outcomes.count("report") for story in stories)
     went_through = [paid for paid in simulator.payments(stories) if paid.went_ahead]
-    assert unreported["genuine"][0] - before["genuine"][0] == len(went_through)
-    assert unreported["fraud_allowed"] == before["fraud_allowed"]
+    assert during == 2
+    assert unreported["genuine"][0] - before["genuine"][0] == len(went_through) - during
+    assert unreported["fraud_allowed"][0] - before["fraud_allowed"][0] == during
 
     text = simulator.expected_text(stories)
     for name, paid in expected.items():

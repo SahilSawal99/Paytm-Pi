@@ -275,7 +275,7 @@ async def check_api_keys(client: httpx.AsyncClient, report: Report) -> None:
 async def check_decisions(client: httpx.AsyncClient, server: Server, report: Report) -> None:
     simulator = load_simulator()
     rng = random.Random(5)  # noqa: S311
-    stories = simulator.plan(rng, normal=300, attacks=14)
+    stories = simulator.plan(rng, normal=300, attacks=16)
     key = server.settings["SEED_API_KEY"]
     started = time.monotonic()
     await simulator.simulate(client, key, stories, rng, show=lambda _: None)
@@ -286,9 +286,13 @@ async def check_decisions(client: httpx.AsyncClient, server: Server, report: Rep
     passed = [story.attack for story in attacks if any(story.checks)]
     stopped = [story.lookalike for story in ordinary if story.disturbed]
     deposits = [story.lookalike for story in ordinary if story.lookalike == "Rent deposit"]
-    works = len(passed) == 1 and missed == passed
-    report("only the thief who passes the extra check gets through", works, (missed, passed))
-    failed = [story.outcomes for story in attacks if story.checks and not any(story.checks)]
+    works = len(passed) == 2 and missed == passed
+    report("only the thieves who pass an extra check get through", works, (missed, passed))
+    failed = [
+        story.outcomes
+        for story in attacks
+        if story.attack == "Unusually large payment" and not any(story.checks)
+    ]
     works = failed == [["challenge", "challenge", "challenge", "hold"]]
     report("the thief who fails is checked again, and then held", works, failed)
     report("no ordinary activity is stopped except rent deposits", stopped == deposits, stopped)
@@ -311,6 +315,9 @@ async def check_decisions(client: httpx.AsyncClient, server: Server, report: Rep
     matches = all(shown == true for shown, true in found.values())
     report("the Results page matches what the simulator knows", matches, found)
 
+    several = [story for story in attacks if story.attack == simulator.SEVERAL_ACCOUNTS]
+    await check_devices(client, key, simulator, several, report)
+
     timing = server.sql(
         "SELECT round(percentile_cont(0.5) WITHIN GROUP (ORDER BY latency_ms)::numeric, 1),"
         " round(percentile_cont(0.99) WITHIN GROUP (ORDER BY latency_ms)::numeric, 1)"
@@ -318,6 +325,32 @@ async def check_decisions(client: httpx.AsyncClient, server: Server, report: Rep
     ).split("|")
     print(f"        {sum(len(s.events) for s in stories)} requests in {seconds:.0f} seconds.")
     print(f"        Half took under {timing[0]} ms in the API, 99% under {timing[1]} ms.")
+
+
+async def check_devices(
+    client: httpx.AsyncClient, key: str, simulator: ModuleType, thefts: list[Any], report: Report
+) -> None:
+    """Two thieves each used one device for several stolen accounts. The admin is signed in."""
+    accounts = {
+        story.events[0].device: len({event.customer for event in story.events}) for story in thefts
+    }
+    listed = (await client.get("/api/devices?show=unreviewed")).json()["items"]
+    found = {
+        item["device_id"]: item["customers_with_fraud_30d"]
+        for item in listed
+        if item["customers_with_fraud_30d"] > 1
+    }
+    works = len(accounts) == 2 and found == accounts
+    report("the devices of thieves are listed, with all their victims", works, (found, accounts))
+
+    # The second thief passes every extra check.
+    device = thefts[1].events[0].device
+    body = {"verdict": "fraud", "note": "Used for several stolen accounts"}
+    marked = await client.post(f"/api/devices/{device}/review", headers=ORIGIN, json=body)
+    next_theft = simulator.payment("cust_next", device, 100)
+    outcome = (await simulator.send(client, key, next_theft))["outcome"]
+    works = marked.status_code == 201 and outcome == "block"
+    report("a device that staff marked can't be used for payments", works, (marked.text, outcome))
 
 
 async def check_alerts(client: httpx.AsyncClient, server: Server, report: Report) -> None:
@@ -445,7 +478,8 @@ def check_backups(server: Server, report: Report) -> None:
     here, there = server.folder / "backups", server.folder / "storage" / "riskshield"
     contents = (
         "SELECT count(*), max(received_at), (SELECT count(*) FROM payment_reviews),"
-        " (SELECT count(*) FROM payment_stops), (SELECT count(*) FROM extra_checks) FROM events"
+        " (SELECT count(*) FROM payment_stops), (SELECT count(*) FROM extra_checks),"
+        " (SELECT count(*) FROM device_reviews) FROM events"
     )
     before = server.sql(contents)
     server.compose("exec", "-T", "backup", "python", "-m", "app.backup")
@@ -471,7 +505,7 @@ def check_backups(server: Server, report: Report) -> None:
     server.sql("UPDATE api_keys SET is_active = false WHERE name = 'check'")
     server.sql("DELETE FROM transfers; DELETE FROM case_notes; DELETE FROM cases")
     server.sql("DELETE FROM payment_reviews; DELETE FROM payment_stops; DELETE FROM extra_checks")
-    server.sql("DELETE FROM decisions; DELETE FROM events")
+    server.sql("DELETE FROM decisions; DELETE FROM events; DELETE FROM device_reviews")
     restore = ["run", "--rm", "-T", "backup", "python", "-m", "app.restore"]
     refused = server.compose(*restore, "--yes", f"/app/backups/{newest.name}", check=False)
     report("a restore is refused while the API runs", "Stop the API" in refused, refused)
@@ -485,7 +519,11 @@ def check_backups(server: Server, report: Report) -> None:
     server.compose(*restore, "--yes", f"/app/backups/{newest.name}")
     after = server.sql(contents)
     works = before == after
-    report("lost events, verdicts, stops and check results are back", works, (before, after))
+    report(
+        "lost events, verdicts, stops, check results and device marks are back",
+        works,
+        (before, after),
+    )
     off = server.sql(
         "SELECT (SELECT string_agg(role, ',') FROM users WHERE NOT is_active),"
         " (SELECT string_agg(name, ',') FROM api_keys WHERE NOT is_active)"

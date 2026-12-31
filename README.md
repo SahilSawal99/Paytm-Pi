@@ -33,7 +33,7 @@ cd ../frontend
 npm ci
 ```
 
-The seed step adds one admin, one analyst, an API key, ten rules and 200 made-up customers, each
+The seed step adds one admin, one analyst, an API key, twelve rules and 200 made-up customers, each
 with 15 payments from the past two months. All of these commands are safe to run again. Do that
 after getting a newer version of the code, to update the packages and the database, and to add any
 new starter rules.
@@ -79,6 +79,10 @@ Now open <http://localhost:3000>. After a restart of your computer, run
    thief passes it, so that money goes. The other fails, tries smaller and smaller amounts, and is
    held in the end. There is also a thief with a new customer's stolen phone, whose payments no rule
    notices, until the customer stops them all.
+
+   Two more thieves each use one device for several stolen accounts. Once the first victim reports
+   it, every other account on that device needs an extra check. One thief fails them. The other
+   passes, so only staff can stop that one, by marking the device.
 3. Open **Results** and choose **Last 24 hours**. At the end of its run, the simulator reports which
    payments were fraud, as victims do in real life, and prints what that adds to this page. If you
    sent nothing else that day, the figures are the same. Longer periods include the made-up past
@@ -91,19 +95,21 @@ Now open <http://localhost:3000>. After a restart of your computer, run
    checks.
 6. Open **Accounts** and choose "Payments stopped" to find the customer with the stolen phone.
    Open the account to see their stop, and allow payments again.
-7. To see alerts, run `cd backend && uv run python -m app.alerts` in a fourth terminal and open
+7. Open **Devices**. The two at the top, with more than one victim, are the thieves'. Open one to see
+   which accounts were used on it, and mark it. From then on, every payment from it is blocked.
+8. To see alerts, run `cd backend && uv run python -m app.alerts` in a fourth terminal and open
    **Alerts**. Within a minute it finds that a customer stopped their payments, and usually that
    many payments were stopped too. It works [without Slack](#alerts).
-8. Sign in as the admin to edit **Rules** and read the **Audit log**.
+9. Sign in as the admin to edit **Rules** and read the **Audit log**.
 
 To judge the payments yourself, add `--no-reports`. Results then counts fraud that got through as
-genuine until you mark it.
+genuine until you mark it, and no rule notices the thieves' devices.
 
 In the simulator, every second thief passes the extra check. In one of four large purchases the
 customer doesn't answer in time, tries again and passes. Those shares are made up, so they can't
 tell you how well extra checks work.
 
-For more traffic: `uv run simulator/run.py --normal 1000 --attacks 21 --rate 25`. If you run
+For more traffic: `uv run simulator/run.py --normal 1000 --attacks 24 --rate 25`. If you run
 it again within half an hour, some ordinary customers may be stopped, because they were
 attacked in the earlier run or their payments from both runs add up to too many. Within a day, a
 thief who can't pass an extra check may pick the same customer again, and is then held right away.
@@ -119,9 +125,10 @@ rule has checked the past payments, so tests of a rule leave them out.
 | Cases | Held and blocked payments to approve or reject, with who is working on each, notes and what is usual for the customer |
 | Alerts | What needed someone's attention, and whether Slack got it |
 | Accounts | Money in and out of each account, who it came from and went to, mule reviews, and stopping a customer's payments |
+| Devices | Who used a device, which of their payments were fraud, and marking it as used for fraud |
 | Rules | Admins create, edit and turn rules on or off. Analysts can read them |
 | Results | Fraud stopped and missed, genuine payments stopped, how each rule did, decision time |
-| Audit log | Sign-ins, rule changes, case and account actions, and verdicts. Admins only |
+| Audit log | Sign-ins, rule changes, case, account and device actions, and verdicts. Admins only |
 
 ## Test a rule before turning it on
 
@@ -243,8 +250,9 @@ A payment's verdict is fraud or genuine. It can come from three places, even day
   open, staff decide it there.
 
 The latest verdict counts, and earlier ones are kept. Verdicts are for measuring RiskShield. They
-don't close a case, mark an account or change a decision that was made. They affect later payments
-in only one way: fraud doesn't count as [usual](#unusual-payments) for that customer.
+don't close a case, mark an account or a device, or change a decision that was made. They affect
+later payments in only two ways: fraud doesn't count as [usual](#unusual-payments) for that customer,
+and it counts against [the device](#devices-used-for-fraud) when other customers use it.
 
 **Results** and rule tests judge payments like this:
 
@@ -277,6 +285,8 @@ in only one way: fraud doesn't count as [usual](#unusual-payments) for that cust
 | Extra check not passed | The customer failed or didn't answer 1 or more in 24 hours, and hasn't passed one since | Challenge |
 | Several extra checks not passed | The same with 3 or more | Hold |
 | Confirmed mule | Staff marked the payer or the payee as a mule | Block |
+| Recent fraud on this device | A payment from it by another customer in the last 30 days was fraud, and staff haven't cleared the device | Challenge |
+| Device used for fraud | Staff marked the device as used for fraud | Block |
 
 If several rules match, the strongest wins: block, hold, challenge, allow. Held and
 blocked payments open a case, except those blocked by the customer's own stop.
@@ -326,6 +336,29 @@ what share of it they have passed on, including this payment.
 - An honest person who collects ₹25,000 or more from 5 or more people, for a group trip for
   example, and passes on 80% of it is held too. Clearing the account prevents that for 30 days.
 - RiskShield sees only the payments sent to it, so cash and other banks are invisible.
+
+## Devices used for fraud
+
+A thief often uses one phone or computer for several stolen accounts. For each payment, rules can
+check whether staff marked the device as used for fraud, and how many other customers had a payment
+from it in the last 30 days that turned out to be fraud.
+
+- The device is the `device_id` that your app sends. A thief who changes it, or sends a made-up one,
+  isn't noticed. RiskShield doesn't try to recognise a device in any other way.
+- These rules don't notice the first theft on a device, or later ones until somebody says that one
+  was fraud. That can be the client, or staff, also by rejecting its case.
+- A customer's own fraud doesn't count against them. Otherwise victims would need an extra check for
+  every payment from their own phone.
+- On a device's page, staff can mark it, or clear it for 30 days, with a note. The latest review
+  counts, and every review is in the audit log. While a device is cleared, both rules leave it alone,
+  even if there is new fraud.
+- A marked device is blocked for everyone who uses it, but only for payments. Logins, signups and
+  promos still work, and so do payments by the same customers from another device.
+- So before marking, look at who used it and since when. After a theft with the victim's own phone,
+  it is their phone. You get a warning if somebody has used it for more than 30 days.
+- Rejecting a case never marks the device by itself. It gives you a link to it.
+- Families and shops share devices. After fraud against one of them, the others need an extra check
+  for each payment until the device is cleared, or until 30 days have passed.
 
 ## Risk score
 
@@ -394,8 +427,8 @@ channel. Slack's free plan is enough. If a button has another name by now, look 
 ## Back up and restore
 
 A backup is one file with everything in the database: events, decisions, verdicts, cases, rules,
-staff, account reviews, payment stops, alerts and the audit log. You can make one while the app is
-running:
+staff, account and device reviews, payment stops, alerts and the audit log. You can make one while
+the app is running:
 
 ```bash
 cd backend
@@ -414,8 +447,8 @@ You see what is in the backup and what is there now, and nothing changes until y
 The data from before is then saved as a backup too, so you can go back. A backup from an older
 version of RiskShield is brought up to date.
 
-- Restoring undoes everything since the backup, including rules that were changed and accounts that
-  were marked. Check those afterwards.
+- Restoring undoes everything since the backup, including rules that were changed, and accounts and
+  devices that were marked. Check those afterwards.
 - Who can get in stays as it is now: the staff, their roles and passwords, and the API keys. So
   nobody who was disabled, and no key that leaked, works again. The audit log is the one from the
   backup, so it doesn't show what changed since.
@@ -533,13 +566,13 @@ Results on a laptop with other apps open. The target is 99% of decisions in unde
 
 | Payments | Half took under | 99% took under |
 | --- | --- | --- |
-| Ordinary, one at a time | 3.2 ms | 5.8 ms |
-| Ordinary, 10 at once | 9.8 ms | 26.4 ms |
-| Customers paying the busy shop | 3.3 ms | 5.2 ms |
-| The busy shop paying a supplier | 13.5 ms | 18.5 ms |
+| Ordinary, one at a time | 3.1 ms | 5.9 ms |
+| Ordinary, 10 at once | 9.0 ms | 30.5 ms |
+| Customers paying the busy shop | 3.0 ms | 4.6 ms |
+| The busy shop paying a supplier | 15.2 ms | 19.1 ms |
 
 These are the middle of three runs. The 99% figures depend on what else the computer is doing:
-10 at once was between 26 and 29 ms, and takes longer while something else is busy, like a browser.
+10 at once was between 26 and 33 ms, and takes longer while something else is busy, like a browser.
 A payment by an account takes longer the more payments that account received in the last 24
 hours, because they are added up each time.
 
