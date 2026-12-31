@@ -6,7 +6,7 @@ text that someone typed, so nothing is sent if an ID turns up in it after all.
 """
 
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import timedelta
 from decimal import Decimal
 from string import ascii_uppercase
@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.money import format_rupees
 from app.models import Case, Customer, Device, Transfer
 from app.models.enums import CaseStatus, Outcome
-from app.rules.fields import RULE_FIELDS, FieldName
+from app.rules.fields import RULE_FIELDS, FieldName, Number
 from app.schemas.dashboard import TransactionDetail, UsualPayments
 from app.services.accounts import payments_stopped
 from app.services.case_status import current_status, is_open
@@ -32,6 +32,24 @@ MOST_PAYMENTS = 10
 
 
 OWN_ACCOUNT = "the customer's own account"
+
+# Said in more words than on the page, where the labels and other facts make them clear.
+CLEARER: dict[FieldName, Callable[[Number], str]] = {
+    FieldName.NEW_PAYEE: lambda value: (
+        "new payee, which means never paid before or first paid less than 24 hours ago"
+        if value
+        else "payee the customer has paid before"
+    ),
+    FieldName.TIMES_LARGEST_PAYMENT_90D: lambda value: (
+        "everything sent to new payees in 24 hours, added up, is "
+        + RULE_FIELDS[FieldName.TIMES_LARGEST_PAYMENT_90D].describe(value)
+    ),
+    FieldName.PAYER_CLEARED: lambda _: (
+        "staff looked at money passing through the customer's account and found it honest"
+    ),
+}
+# 0 only means that there was nothing to compare with, or that staff had no reason to look.
+ONLY_IF_ANY = {FieldName.TIMES_LARGEST_PAYMENT_90D, FieldName.PAYER_CLEARED}
 
 Part = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=600)]
 
@@ -188,11 +206,10 @@ def _describe(
     lines.append("Why it was stopped:")
     lines += [f"- {reason.rule} ({reason.message})" for reason in payment.reasons]
     facts = [
-        RULE_FIELDS[fact.name].describe(fact.value)
+        CLEARER.get(fact.name, RULE_FIELDS[fact.name].describe)(fact.value)
         for fact in payment.facts
-        # The amount is there already, and 0 times the largest payment means that there was none.
-        if fact.name != FieldName.AMOUNT_PAISE
-        and (fact.name != FieldName.TIMES_LARGEST_PAYMENT_90D or fact.value)
+        # The amount is there already.
+        if fact.name != FieldName.AMOUNT_PAISE and (fact.name not in ONLY_IF_ANY or fact.value)
     ]
     if facts:
         lines += ["What was known when it came in:", *(f"- {fact}" for fact in facts)]

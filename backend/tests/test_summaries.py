@@ -547,6 +547,42 @@ async def test_fraud_and_a_largest_payment_to_compare_with(
     assert facts.names == {"payee A": "thief", "device A": f"dev_{customer}"}
 
 
+async def test_facts_that_would_be_unclear_without_the_page_say_more(
+    own: AsyncEngine, client: AsyncClient, staff: AsyncClient
+) -> None:
+    customer = new_account()
+    for _ in range(5):
+        await pay(client, customer, payee_id="shop", amount_paise=200_000)
+    async with AsyncSession(own) as session, session.begin():
+        await session.execute(
+            update(Transfer)
+            .where(Transfer.payer_ref == customer)
+            .values(moved_at=Transfer.moved_at - timedelta(days=40))
+        )
+    await pay(client, customer, payee_id="stranger", amount_paise=100_000)
+    await held(client, customer, payee_id="stranger")
+    cleared = {"verdict": "cleared", "note": "x"}
+    await staff.post(f"/api/accounts/{customer}/review", json=cleared)
+    await held(client, customer, payee_id="shop")
+    first, second = (await facts_of(own, customer)).text.split("<payment>\n")[1:]
+    # New, although there was a payment a moment before.
+    assert (
+        "- new payee, which means never paid before or first paid less than 24 hours ago\n" in first
+    )
+    assert "- paid payee A before: 1 payment, the first less than a minute earlier\n" in first
+    # Not only this payment, which is 12.5 times as much.
+    assert (
+        "- everything sent to new payees in 24 hours, added up, is 13 times the customer's"
+        " largest payment in 90 days\n"
+    ) in first
+    # Nobody had a reason to look, which says nothing about the customer.
+    assert "cleared" not in first and "found it honest" not in first
+    assert "- payee the customer has paid before\n" in second
+    assert (
+        "- staff looked at money passing through the customer's account and found it honest\n"
+    ) in second
+
+
 async def test_what_staff_decided_long_ago_does_not_count(
     own: AsyncEngine, client: AsyncClient, staff: AsyncClient
 ) -> None:

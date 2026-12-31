@@ -91,7 +91,7 @@ Why it was stopped:
 - Large payment from a new device (Amount ₹49,000, device first used 3 hours ago)
 What was known when it came in:
 - device first used 3 hours ago
-- new payee
+- new payee, which means never paid before or first paid less than 24 hours ago
 What was usual for the customer:
 - 14 payments in 90 days, before the last 24 hours
 - the largest of those was ₹3,500, and this one is 14 times that
