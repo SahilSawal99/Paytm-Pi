@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
+import { formatNumber } from "@/lib/format";
 import {
   ACCOUNT_VERDICTS,
   CASE_STATUSES,
@@ -61,12 +62,19 @@ const STATUS_ICONS = {
   expired: ClockAlert,
 };
 
-export function OutcomeBadge({ outcome }: { outcome: Outcome }) {
+export function OutcomeBadge({
+  outcome,
+  count = 1,
+}: {
+  outcome: Outcome;
+  count?: number;
+}) {
   const { icon: Icon, className } = OUTCOME_STYLES[outcome];
   return (
     <Badge className={cn("gap-1", className)}>
       <Icon aria-hidden="true" />
       {OUTCOMES[outcome]}
+      {count > 1 && ` × ${formatNumber(count)}`}
     </Badge>
   );
 }

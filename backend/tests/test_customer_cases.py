@@ -32,6 +32,7 @@ from tests.test_taking_cases import set_time_left as set_holders_time_left
 pytestmark = pytest.mark.usefixtures("seeded")
 
 HOUR = timedelta(hours=1)
+DAY = timedelta(days=1)
 
 
 @pytest.fixture
@@ -209,13 +210,13 @@ async def test_a_case_shows_the_customers_others(
     async def others() -> list[tuple[str, str]]:
         return [(case["id"], case["status"]) for case in (await read(analyst, this))["others"]]
 
-    # Open ones by time left, then the newest of the others.
+    # Open ones by time left, then the last ones that were closed. Time ran out an hour ago.
     found = [
         (soon, "open"),
         (later, "open"),
         (stopped, "open"),
-        (expired, "expired"),
         (rejected, "rejected"),
+        (expired, "expired"),
     ]
     assert await others() == found
     [who] = [
@@ -224,18 +225,33 @@ async def test_a_case_shows_the_customers_others(
         if case["id"] == rejected
     ]
     assert who == await email(admin)
-    # An open one is shown however old it is.
+    assert (await read(analyst, this))["open_cases"] == 4
+    assert (await read(analyst, rejected))["open_cases"] == 4
+
+    # What counts is when they were closed. An open one is shown however old it is.
     async with AsyncSession(app.state.engine) as session, session.begin():
         await session.execute(
             update(Case)
             .where(Case.id.in_([rejected, stopped]))
-            .values(created_at=func.now() - timedelta(days=31))
+            .values(created_at=func.now() - timedelta(days=60))
         )
-    assert await others() == found[:-1]
+    assert await others() == found
+    async with AsyncSession(app.state.engine) as session, session.begin():
+        await session.execute(
+            update(Case)
+            .where(Case.id == rejected)
+            .values(resolved_at=func.now() - timedelta(days=31))
+        )
+    await set_time_left(app, decisions[4], -31 * DAY)
+    assert await others() == found[:3]
+    await set_time_left(app, decisions[4], -29 * DAY)
+    assert await others() == [*found[:3], (expired, "expired")]
 
     monkeypatch.setattr(service, "MOST_OPEN", 1)
     monkeypatch.setattr(service, "MOST_CLOSED", 0)
     assert await others() == found[:1]
+    # Also if there are too many to list.
+    assert (await read(analyst, this))["open_cases"] == 4
 
 
 # --- Who has them ---
@@ -258,16 +274,25 @@ async def test_taking_one_takes_all_and_what_comes_in_later(
             assert (await admin.post(f"/api/cases/{case}/{action}")).status_code == 409
     assert (await read(admin, other))["taken_by"] is None
 
-    async with AsyncSession(app.state.engine) as session:
-        entries = await session.scalars(select(AuditLog.details).where(AuditLog.target_id == first))
-        assert [details["cases"] for details in entries] == [2]
-
     # Taking over and giving back are about all of them too.
     assert (await take(admin, later, me)).status_code == 200
     assert (await read(analyst, first))["taken_by"] == await email(admin)
     assert (await analyst.post(f"/api/cases/{first}/give-back")).status_code == 409
     assert (await admin.post(f"/api/cases/{second}/give-back")).status_code == 200
     assert [(await read(admin, case))["taken_by"] for case in (first, second, later)] == [None] * 3
+
+    # The log says how many each time.
+    async with AsyncSession(app.state.engine) as session:
+        entries = await session.scalars(
+            select(AuditLog)
+            .where(AuditLog.target_id.in_([first, second, later]))
+            .order_by(AuditLog.created_at)
+        )
+        assert [(entry.action, entry.details["cases"]) for entry in entries] == [
+            ("case.taken", 2),
+            ("case.taken_over", 3),
+            ("case.given_back", 3),
+        ]
 
 
 async def test_two_people_who_start_from_different_cases(

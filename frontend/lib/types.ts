@@ -191,6 +191,22 @@ export type CaseSummary = {
   taken_by: string | null;
 };
 
+/** A customer's open cases, together. */
+export type WaitingCustomer = {
+  customer_id: string;
+  /** The one to open first. */
+  case_id: string;
+  held: number;
+  blocked: number;
+  amount_paise: number;
+  rules: string[];
+  /** Since when the first one has been waiting. */
+  created_at: string;
+  /** The shortest time left. Null if all of them were blocked. */
+  decide_by: string | null;
+  taken_by: string | null;
+};
+
 export type CaseDetail = {
   id: string;
   status: CaseStatus;
@@ -209,6 +225,16 @@ export type CaseDetail = {
   /** The customer's payments are stopped now, so a held one can't be approved. */
   payments_stopped: boolean;
   notes: { id: string; author: string; body: string; created_at: string }[];
+  /** How many of the customer's cases are open, also if there are too many to list below. */
+  open_cases: number;
+  /** The customer's other cases: open ones by time left, then those that were closed lately. */
+  others: CaseSummary[];
+};
+
+export type CasesRejected = {
+  rejected: string[];
+  /** Someone had just decided on these, or their time had run out. */
+  left_out: CaseSummary[];
 };
 
 export type AccountSummary = {

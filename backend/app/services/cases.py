@@ -43,9 +43,13 @@ LATELY = timedelta(days=30)
 MOST_OPEN = MOST_TOGETHER - 1  # With the case itself, all of them can be rejected at once.
 MOST_CLOSED = 20
 
+# When someone decided, or when the time to do so ran out.
+CLOSED_AT = func.coalesce(Case.resolved_at, Case.decide_by)
+
 # The shortest time left first. Nothing runs out for a blocked payment.
 URGENT_FIRST = (Case.decide_by.asc().nulls_last(), Case.created_at.asc(), Case.id.asc())
 NEWEST_FIRST = (Case.created_at.desc(), Case.id.desc())
+LAST_CLOSED_FIRST = (CLOSED_AT.desc(), Case.id.desc())
 
 
 class CaseNotFoundError(Exception):
@@ -98,11 +102,9 @@ def is_holder(now: datetime | ColumnElement[Any] | None = None) -> ColumnElement
 async def list_cases(
     session: AsyncSession,
     page: PageParams,
-    user: User,
     *,
     status: CaseStatus | None,
     outcome: Outcome | None,
-    taken: TakenBy | None,
 ) -> Page[CaseSummary]:
     # Which ones to show, joining only what the filters need, as in list_transactions.
     found = select(Case.id)
@@ -116,17 +118,9 @@ async def list_cases(
         found = found.join(Decision, Decision.id == Case.decision_id).where(
             Decision.outcome == outcome
         )
-    if taken == TakenBy.ME:
-        found = found.where(exists().where(is_holder(), Holder.id == user.id))
-    elif taken == TakenBy.NOBODY:
-        found = found.where(is_open(), ~exists().where(is_holder()))
     total = await session.scalar(found.with_only_columns(func.count(), maintain_column_froms=True))
     # Open cases: longest wait first. Otherwise: newest first.
-    order = (
-        (Case.created_at.asc(), Case.id.asc())
-        if status == CaseStatus.OPEN or taken
-        else NEWEST_FIRST
-    )
+    order = (Case.created_at.asc(), Case.id.asc()) if status == CaseStatus.OPEN else NEWEST_FIRST
     shown = found.order_by(*order).offset(page.offset).limit(page.page_size)
     return Page(
         items=await _summaries(session, shown, order),
@@ -283,8 +277,8 @@ async def get_case(session: AsyncSession, case_id: UUID) -> CaseDetail:
     others = select(Case.id).where(Case.customer_id == case.customer_id, Case.id != case.id)
     still_open = others.where(is_open()).order_by(*URGENT_FIRST).limit(MOST_OPEN)
     closed_lately = (
-        others.where(~is_open(), Case.created_at > func.now() - LATELY)
-        .order_by(*NEWEST_FIRST)
+        others.where(~is_open(), CLOSED_AT > func.now() - LATELY)
+        .order_by(*LAST_CLOSED_FIRST)
         .limit(MOST_CLOSED)
     )
     notes = await session.execute(
@@ -306,15 +300,23 @@ async def get_case(session: AsyncSession, case_id: UUID) -> CaseDetail:
         taken_until=taken_until,
         transaction=await get_transaction(session, case.decision_id),
         payments_stopped=bool(stopped),
+        open_cases=await _count_open(session, case.customer_id),
         notes=[
             CaseNoteResponse(id=note.id, author=author, body=note.body, created_at=note.created_at)
             for note, author in notes
         ],
         others=[
             *await _summaries(session, still_open, URGENT_FIRST),
-            *await _summaries(session, closed_lately, NEWEST_FIRST),
+            *await _summaries(session, closed_lately, LAST_CLOSED_FIRST),
         ],
     )
+
+
+async def _count_open(session: AsyncSession, customer_id: UUID) -> int:
+    count = await session.scalar(
+        select(func.count()).where(Case.customer_id == customer_id, is_open())
+    )
+    return count or 0
 
 
 async def take_case(
@@ -341,11 +343,7 @@ async def take_case(
         .values(customer_id=case.customer_id, **taken)
         .on_conflict_do_update(index_elements=[CaseHolder.customer_id], set_=taken)
     )
-    details: dict[str, Any] = {
-        "cases": await session.scalar(
-            select(func.count()).where(Case.customer_id == case.customer_id, is_open())
-        )
-    }
+    details: dict[str, Any] = {"cases": await _count_open(session, case.customer_id)}
     if holder is None:
         return await _save(session, request, user, case_id, "case.taken", details)
     details["from"] = holder.email
@@ -363,7 +361,8 @@ async def give_back_case(
             CaseHolder.customer_id == case.customer_id, CaseHolder.taken_by == user.id
         )
     )
-    return await _save(session, request, user, case_id, "case.given_back")
+    details = {"cases": await _count_open(session, case.customer_id)}
+    return await _save(session, request, user, case_id, "case.given_back", details)
 
 
 async def resolve_case(

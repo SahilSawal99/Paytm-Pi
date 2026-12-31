@@ -185,7 +185,7 @@ test("someone who is a moment late is told who was first", async ({
   await expect(button(page, "Take over")).toBeVisible();
   await expect(button(page, "Approve")).toBeDisabled();
   // Said once, not again as an error.
-  await expect(page.getByText(`${ADMIN} has taken this case`)).toHaveCount(0);
+  await expect(page.getByText(`${ADMIN} has taken this`)).toHaveCount(0);
   await other.close();
 });
 

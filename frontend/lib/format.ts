@@ -61,6 +61,9 @@ export function formatValue(value: number, unit: Unit): string {
   return formatNumber(value);
 }
 
+/** Colleagues' addresses all end the same way. */
+export const shortName = (email: string) => email.split("@")[0];
+
 /** An account's page, and its path in the API. */
 export const accountPath = (id: string) =>
   `/accounts/${encodeURIComponent(id)}`;

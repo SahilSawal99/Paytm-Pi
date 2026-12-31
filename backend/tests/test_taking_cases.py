@@ -86,7 +86,7 @@ async def test_everyone_sees_who_has_a_case(
     payment = {"customer_id": customer, "amount_paise": HELD_AMOUNT, "outcome": "hold"}
     assert await actions(app, case_id) == [
         ("case.taken", {**payment, "cases": 1}),
-        ("case.given_back", payment),
+        ("case.given_back", {**payment, "cases": 1}),
     ]
 
 

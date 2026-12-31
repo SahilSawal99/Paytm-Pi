@@ -1,6 +1,7 @@
 import {
   accountPath,
   devicePath,
+  formatCount,
   formatDateTime,
   formatPaise,
 } from "@/lib/format";
@@ -31,6 +32,10 @@ export function describeEntry({
   const device = { href: devicePath(String(details.device_id)) };
   const payment = () =>
     `${formatPaise(Number(details.amount_paise))} from ${details.customer_id}`;
+  // Entries from before cases were taken per customer don't say how many.
+  const several = Number(details.cases ?? 1) > 1;
+  const cases = () =>
+    `${formatCount(Number(details.cases), "case")} of ${details.customer_id}`;
 
   switch (action) {
     case "login.succeeded":
@@ -94,14 +99,24 @@ export function describeEntry({
     case "case.rejected":
       return { text: `Rejected payment: ${payment()}`, ...caseLink };
     case "case.taken":
-      return { text: `Took a case: ${payment()}`, ...caseLink };
+      return {
+        text: several ? `Took ${cases()}` : `Took a case: ${payment()}`,
+        ...caseLink,
+      };
     case "case.taken_over":
       return {
-        text: `Took over a case from ${details.from}: ${payment()}`,
+        text: several
+          ? `Took over ${cases()} from ${details.from}`
+          : `Took over a case from ${details.from}: ${payment()}`,
         ...caseLink,
       };
     case "case.given_back":
-      return { text: `Gave back a case: ${payment()}`, ...caseLink };
+      return {
+        text: several
+          ? `Gave back ${cases()}`
+          : `Gave back a case: ${payment()}`,
+        ...caseLink,
+      };
     case "case.note_added":
       return { text: "Added a note to a case", ...caseLink };
     case "account.marked_mule":

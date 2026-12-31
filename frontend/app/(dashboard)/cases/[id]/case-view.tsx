@@ -25,6 +25,7 @@ import { useApi } from "@/lib/use-api";
 
 import { CaseHolder } from "./case-holder";
 import { CaseNotes } from "./case-notes";
+import { CustomerCases } from "./customer-cases";
 import { PaymentAnswer } from "./payment-answer";
 
 const STOPPED_NOTICE = "payments-stopped";
@@ -149,6 +150,7 @@ export function CaseView({ id, me }: { id: string; me: string | undefined }) {
                 </AlertDescription>
               </Alert>
             )}
+            <CustomerCases item={data} me={me} noticeId={HOLDER_NOTICE} />
             <TransactionDetails transaction={data.transaction} />
             <CaseNotes caseId={data.id} notes={data.notes} />
           </div>

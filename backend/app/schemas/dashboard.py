@@ -186,7 +186,9 @@ class CaseDetail(BaseModel):
     # Whether the customer's payments are stopped now. If so, a held payment can't be approved.
     payments_stopped: bool
     notes: list[CaseNoteResponse]
-    # The customer's other cases: open ones by time left, then what was decided lately.
+    # How many of the customer's cases are open, also if there are too many to list below.
+    open_cases: int
+    # The customer's other cases: open ones by time left, then those that were closed lately.
     others: list[CaseSummary]
 
 

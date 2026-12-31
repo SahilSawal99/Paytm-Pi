@@ -37,12 +37,9 @@ async def list_cases(
     page: Annotated[PageParams, Depends()],
     status: CaseStatus | None = None,
     outcome: Outcome | None = None,
-    taken: TakenBy | None = None,
 ) -> Page[CaseSummary]:
-    """Open cases come longest wait first, anything else newest first. Only open cases are taken."""
-    return await service.list_cases(
-        session, page, user, status=status, outcome=outcome, taken=taken
-    )
+    """Open cases come longest wait first, anything else newest first."""
+    return await service.list_cases(session, page, status=status, outcome=outcome)
 
 
 @router.get("/waiting")
