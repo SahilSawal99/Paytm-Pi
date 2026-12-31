@@ -216,7 +216,7 @@ function Fraud({ results, range }: { results: Results; range: string }) {
   }[] = [
     {
       label: "Held or blocked",
-      detail: "Stopped, and not approved later",
+      detail: "Stopped, because the payment didn't go ahead",
       total: results.fraud_stopped,
     },
     {
@@ -246,7 +246,7 @@ function Fraud({ results, range }: { results: Results; range: string }) {
     },
     {
       label: "Approved by staff",
-      detail: "Got through: held or blocked at first, then approved in its case",
+      detail: "Got through: held at first, then approved in its case",
       total: results.fraud_approved,
     },
   ];

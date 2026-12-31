@@ -3,7 +3,7 @@
 export type Role = "admin" | "analyst";
 export type EventType = "payment" | "login" | "signup" | "promo";
 export type Outcome = "allow" | "challenge" | "hold" | "block";
-export type CaseStatus = "open" | "approved" | "rejected";
+export type CaseStatus = "open" | "approved" | "rejected" | "expired";
 export type RuleCategory =
   "account_takeover" | "promo_abuse" | "transaction_fraud" | "mule_account";
 export type AccountVerdict = "mule" | "cleared";
@@ -77,7 +77,7 @@ export type PaymentTotal = { payments: number; amount_paise: number };
 
 export type Results = {
   payments: number;
-  /** Held or blocked, and not approved later. */
+  /** Blocked, or held and didn't go ahead. */
   fraud_stopped: PaymentTotal;
   /** Challenged, and the customer failed the extra check or didn't answer. */
   fraud_stopped_by_check: PaymentTotal;
@@ -183,6 +183,8 @@ export type CaseSummary = {
   amount_paise: number;
   rule: string;
   created_at: string;
+  /** Null for a blocked payment, which doesn't wait for staff. */
+  decide_by: string | null;
   resolved_by: string | null;
   resolved_at: string | null;
   /** Who is working on it now. */
@@ -193,13 +195,18 @@ export type CaseDetail = {
   id: string;
   status: CaseStatus;
   created_at: string;
+  /** Null for a blocked payment, which doesn't wait for staff. */
+  decide_by: string | null;
   resolved_by: string | null;
   resolved_at: string | null;
+  /** When the payment system first got a final answer, and whether it may send the money. */
+  answered_at: string | null;
+  go_ahead: boolean | null;
   /** Who is working on it now, and when it is free again unless they add a note. */
   taken_by: string | null;
   taken_until: string | null;
   transaction: TransactionDetail;
-  /** The customer's payments are stopped now, so this one can't be approved. */
+  /** The customer's payments are stopped now, so a held one can't be approved. */
   payments_stopped: boolean;
   notes: { id: string; author: string; body: string; created_at: string }[];
 };

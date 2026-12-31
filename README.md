@@ -122,7 +122,7 @@ rule has checked the past payments, so tests of a rule leave them out.
 | --- | --- |
 | Overview | Total events, approval rate, blocked amount, open cases |
 | Transactions | Every event, its decision and the reasons. Mark a payment as fraud or genuine |
-| Cases | Held and blocked payments to approve or reject, with who is working on each, notes and what is usual for the customer |
+| Cases | Held and blocked payments to approve or reject, with the time left, who is working on each, notes, what is usual for the customer, and what the payment system was told |
 | Alerts | What needed someone's attention, and whether Slack got it |
 | Accounts | Money in and out of each account, who it came from and went to, mule reviews, and stopping a customer's payments |
 | Devices | Who used a device, which of their payments were fraud, and marking it as used for fraud |
@@ -230,6 +230,8 @@ each `decision_id`.
   since.
 - Every answer except `waiting` is final. Asking again gives the same one, whatever has happened in
   between, so it is safe to retry. If you get no answer, don't send the money until you have one.
+- The case's page shows how much time is left, and then what your app was told and when. Staff who
+  approved a payment by mistake can still mark it as fraud until your app asks.
 - An approved payment counts as sent from the moment staff approve it. If it doesn't go ahead after
   all, it stops counting, for the payee too.
 - An expired payment isn't marked as fraud or as genuine. Staff can still do that on its page. If

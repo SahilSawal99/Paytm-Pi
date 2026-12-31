@@ -3,9 +3,11 @@
 import asyncio
 import os
 from datetime import UTC, datetime, timedelta
+from uuid import UUID
 
 import uvicorn
-from sqlalchemy import select
+from fastapi import FastAPI
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from alembic import command
@@ -18,6 +20,7 @@ from app.main import create_app
 from app.models import (
     Alert,
     ApiKey,
+    Case,
     Customer,
     CustomerDevice,
     Device,
@@ -129,6 +132,16 @@ async def add_history(
     )
 
 
+def let_tests_pass_the_time(app: FastAPI) -> None:
+    @app.post("/e2e/expire/{decision_id}", status_code=204)
+    async def expire(decision_id: UUID) -> None:
+        """As if nobody had decided on this held payment for a day."""
+        async with AsyncSession(app.state.engine) as session, session.begin():
+            await session.execute(
+                update(Case).where(Case.decision_id == decision_id).values(decide_by=func.now())
+            )
+
+
 def main() -> None:
     base = Settings()
     settings = base.model_copy(
@@ -140,8 +153,10 @@ def main() -> None:
     recreate_database(settings)
     command.upgrade(alembic_config(settings), "head")
     asyncio.run(seed(settings))
+    app = create_app(settings)
+    let_tests_pass_the_time(app)
     uvicorn.run(
-        create_app(settings),
+        app,
         port=int(os.environ["E2E_PORT"]),
         log_level="warning",
         timeout_keep_alive=KEEP_ALIVE_SECONDS,

@@ -9,6 +9,7 @@ import { DateTime } from "@/components/date-time";
 import { Link } from "@/components/link";
 import { PageHeader } from "@/components/page-header";
 import { QueryView } from "@/components/query-view";
+import { TimeLeft } from "@/components/time-left";
 import {
   hadFailedChecks,
   TransactionDetails,
@@ -24,6 +25,7 @@ import { useApi } from "@/lib/use-api";
 
 import { CaseHolder } from "./case-holder";
 import { CaseNotes } from "./case-notes";
+import { PaymentAnswer } from "./payment-answer";
 
 const STOPPED_NOTICE = "payments-stopped";
 const HOLDER_NOTICE = "case-holder";
@@ -35,6 +37,9 @@ export function CaseView({ id, me }: { id: string; me: string | undefined }) {
   });
   const item = query.data;
   const theirs = Boolean(item?.taken_by) && item?.taken_by !== me;
+  // A blocked payment is over, so its case only says whether it was fraud.
+  const held = Boolean(item?.decide_by);
+  const cannotGo = held && item?.payments_stopped;
 
   async function resolve(action: "approve" | "reject") {
     try {
@@ -60,14 +65,7 @@ export function CaseView({ id, me }: { id: string; me: string | undefined }) {
             "Case"
           )
         }
-        description={
-          item?.resolved_at && (
-            <>
-              {CASE_STATUSES[item.status]} by {item.resolved_by} on{" "}
-              <DateTime value={item.resolved_at} />
-            </>
-          )
-        }
+        description={item && <WhereItStands item={item} />}
       >
         {item?.status === "open" && (
           <div className="flex gap-3">
@@ -83,7 +81,11 @@ export function CaseView({ id, me }: { id: string; me: string | undefined }) {
                 </Button>
               }
               title="Reject this payment?"
-              description="This records the payment as fraud and closes the case. You can't undo it. The result stays in RiskShield and isn't sent to the payment system."
+              description={`This records the payment as fraud and closes the case. ${
+                held
+                  ? "The payment system is told not to send the money."
+                  : "It was blocked already, so nothing else changes."
+              } You can't undo it.`}
               confirmLabel="Reject payment"
               onConfirm={() => resolve("reject")}
             />
@@ -91,11 +93,11 @@ export function CaseView({ id, me }: { id: string; me: string | undefined }) {
               trigger={
                 <Button
                   size="lg"
-                  disabled={theirs || item.payments_stopped}
+                  disabled={theirs || cannotGo}
                   aria-describedby={
                     theirs
                       ? HOLDER_NOTICE
-                      : item.payments_stopped
+                      : cannotGo
                         ? STOPPED_NOTICE
                         : undefined
                   }
@@ -103,12 +105,18 @@ export function CaseView({ id, me }: { id: string; me: string | undefined }) {
                   Approve
                 </Button>
               }
-              title="Approve this payment?"
+              title={
+                held ? "Approve this payment?" : "Approve this blocked payment?"
+              }
               description={`${
                 hadFailedChecks(item.transaction)
                   ? "First make sure it's really the customer, because the extra checks they didn't pass will no longer count. "
                   : ""
-              }This records the payment as genuine and closes the case, and the payee no longer counts as new to this customer. You can't undo it. The result stays in RiskShield and isn't sent to the payment system.`}
+              }${
+                held
+                  ? "The payment system can then send the money. This records the payment as genuine and closes the case, and the payee no longer counts as new to this customer."
+                  : "This only records the payment as genuine and closes the case. It stays blocked, so if the customer still wants to pay, they have to try again."
+              } You can't undo it.`}
               confirmLabel="Approve payment"
               onConfirm={() => resolve("approve")}
             />
@@ -121,7 +129,10 @@ export function CaseView({ id, me }: { id: string; me: string | undefined }) {
             {data.status === "open" && (
               <CaseHolder item={data} me={me} noticeId={HOLDER_NOTICE} />
             )}
-            {data.status === "open" && data.payments_stopped && (
+            {data.status !== "open" && data.decide_by && (
+              <PaymentAnswer item={data} />
+            )}
+            {data.status === "open" && cannotGo && (
               <Alert role="status">
                 <OctagonPause aria-hidden="true" />
                 <AlertTitle id={STOPPED_NOTICE}>
@@ -143,6 +154,31 @@ export function CaseView({ id, me }: { id: string; me: string | undefined }) {
           </div>
         )}
       </QueryView>
+    </>
+  );
+}
+
+function WhereItStands({ item }: { item: CaseDetail }) {
+  if (item.resolved_at)
+    return (
+      <>
+        {CASE_STATUSES[item.status]} by {item.resolved_by} on{" "}
+        <DateTime value={item.resolved_at} />
+      </>
+    );
+  if (!item.decide_by)
+    return "The payment was blocked, so it won't go ahead. The case is about whether it was fraud.";
+  if (item.status === "expired")
+    return (
+      <>
+        Nobody decided by <DateTime value={item.decide_by} />, so the payment
+        can&apos;t go ahead any more.
+      </>
+    );
+  return (
+    <>
+      <TimeLeft until={item.decide_by} />. Without a decision by{" "}
+      <DateTime value={item.decide_by} />, the payment can&apos;t go ahead.
     </>
   );
 }

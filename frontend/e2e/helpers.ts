@@ -67,6 +67,31 @@ export async function endCheck(
   return (await response.json()).go_ahead;
 }
 
+/** Ask what staff decided about a held payment, as a payment system would. */
+export async function askStaff(
+  request: APIRequestContext,
+  decision_id: string,
+): Promise<[status: string, go_ahead: boolean]> {
+  const response = await request.post(`${E2E_API_URL}/v1/staff-decisions`, {
+    headers: { "X-API-Key": E2E_API_KEY },
+    data: { decision_id },
+  });
+  expect(response.status()).toBe(200);
+  const { status, go_ahead } = await response.json();
+  return [status, go_ahead];
+}
+
+/** Let the time to decide on a held payment run out. Only the server for these tests can do it. */
+export async function expireCase(
+  request: APIRequestContext,
+  decision_id: string,
+): Promise<void> {
+  const response = await request.post(
+    `${E2E_API_URL}/e2e/expire/${decision_id}`,
+  );
+  expect(response.status()).toBe(204);
+}
+
 /** Say how a payment turned out, as a payment system would. */
 export async function reportPayment(
   request: APIRequestContext,

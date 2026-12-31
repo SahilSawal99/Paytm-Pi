@@ -73,8 +73,8 @@ function NetworkContent({
   if (total === 0) {
     return (
       <p className="text-muted-foreground">
-        No money moved in or out in this period. Payments that were held or
-        blocked don&apos;t count unless staff approved them.
+        No money moved in or out in this period. Blocked payments don&apos;t
+        count, and held ones only if staff approved them.
       </p>
     );
   }

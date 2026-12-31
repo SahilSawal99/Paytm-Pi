@@ -36,6 +36,7 @@ export const CASE_STATUSES: Record<CaseStatus, string> = {
   open: "Open",
   approved: "Approved",
   rejected: "Rejected",
+  expired: "Expired",
 };
 
 export const ACCOUNT_VERDICTS: Record<AccountVerdict, string> = {

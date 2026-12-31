@@ -6,6 +6,7 @@ import {
   CircleDot,
   CirclePause,
   Clock,
+  ClockAlert,
   OctagonPause,
   ShieldCheck,
   ShieldQuestion,
@@ -53,7 +54,12 @@ export const VERDICT_STYLES = {
 
 const VERDICTS = { ...ACCOUNT_VERDICTS, ...PAYMENT_VERDICTS };
 
-const STATUS_ICONS = { open: CircleDot, approved: Check, rejected: X };
+const STATUS_ICONS = {
+  open: CircleDot,
+  approved: Check,
+  rejected: X,
+  expired: ClockAlert,
+};
 
 export function OutcomeBadge({ outcome }: { outcome: Outcome }) {
   const { icon: Icon, className } = OUTCOME_STYLES[outcome];

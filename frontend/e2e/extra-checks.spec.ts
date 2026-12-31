@@ -62,7 +62,7 @@ test("staff see the failed checks behind a held payment", async ({
   await page.goBack();
   await page.getByRole("button", { name: "Approve", exact: true }).click();
   await expect(page.getByRole("alertdialog")).toContainText(
-    "First make sure it's really the customer, because the extra checks they didn't pass will no longer count. This records",
+    "First make sure it's really the customer, because the extra checks they didn't pass will no longer count. The payment system can then",
   );
   await page.getByRole("button", { name: "Approve payment" }).click();
   await expect(page.getByText(/Approved by e2e-analyst/)).toBeVisible();

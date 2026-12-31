@@ -7,6 +7,7 @@ import { Link } from "@/components/link";
 import { PageHeader } from "@/components/page-header";
 import { PagedTable } from "@/components/paged-table";
 import { QueryView } from "@/components/query-view";
+import { TimeLeft } from "@/components/time-left";
 import { TableCell, TableHead, TableRow } from "@/components/ui/table";
 import { formatPaise } from "@/lib/format";
 import { CASE_STATUSES, OUTCOMES } from "@/lib/labels";
@@ -104,6 +105,11 @@ export function CasesView({ me }: { me: string | undefined }) {
               <TableRow key={item.id} className="relative">
                 <TableCell>
                   <DateTime value={item.created_at} />
+                  {item.status === "open" && item.decide_by && (
+                    <p className="text-muted-foreground">
+                      <TimeLeft until={item.decide_by} />
+                    </p>
+                  )}
                 </TableCell>
                 <TableCell className="max-w-60 truncate">
                   <Link
