@@ -132,8 +132,9 @@ def test_payments_without_a_decision_time_survive_going_back(settings: Settings)
     own = settings.model_copy(update={"postgres_db": "riskshield_test_backfill"})
     recreate_database(own)
     config = alembic_config(own)
-    command.upgrade(config, "head")
+    command.upgrade(config, "9c1f4e6a2d70")
     run(own, PAYMENTS_BEFORE_TRANSFERS)
+    command.upgrade(config, "head")
     run(own, "UPDATE decisions SET latency_ms = NULL WHERE outcome = 'allow'")
     command.downgrade(config, "3fa8c07b51de")
     times = run(own, "SELECT outcome, latency_ms FROM decisions WHERE outcome <> 'hold'")
@@ -234,4 +235,82 @@ def test_mule_rules_survive_going_back(settings: Settings) -> None:
     command.downgrade(config, "92c58c46a9cb")
     assert [tuple(row) for row in run(own, "SELECT name, category FROM rules")] == [
         ("r", "transaction_fraud")
+    ]
+
+
+TAKEN_BEFORE_HOLDERS = """
+WITH people AS (
+    INSERT INTO users (email, password_hash, role)
+    SELECT name || '@example.com', 'x', 'analyst' FROM unnest(ARRAY['first', 'last']) name
+    RETURNING id, email
+), key AS (
+    INSERT INTO api_keys (name, key_hash) VALUES ('k', repeat('a', 64)) RETURNING id
+), customer AS (
+    INSERT INTO customers (external_ref)
+    VALUES ('two people'), ('one person'), ('forgotten'), ('nobody') RETURNING id, external_ref
+), device AS (
+    INSERT INTO devices (external_ref) VALUES ('dev_1') RETURNING id
+), wanted (number, name, status, person, minutes) AS (
+    VALUES (1, 'two people', 'open', 'first', 30), (2, 'two people', 'open', 'last', 60),
+           (3, 'two people', 'open', NULL, NULL), (4, 'one person', 'open', 'first', 30),
+           (5, 'one person', 'approved', NULL, NULL), (6, 'forgotten', 'open', 'first', -1),
+           (7, 'nobody', 'open', NULL, NULL)
+), saved AS (
+    INSERT INTO events (api_key_id, idempotency_key, request_hash, type, customer_id, device_id,
+                        amount_paise, payee_ref, occurred_at)
+    SELECT key.id, number, repeat('b', 64), 'payment', customer.id, device.id, 500, 'p', now()
+    FROM wanted JOIN customer ON external_ref = name, key, device
+    RETURNING id, idempotency_key
+), decided AS (
+    INSERT INTO decisions (event_id, outcome, reasons, facts, latency_ms)
+    SELECT id, 'hold', '[]', '{}', 1 FROM saved
+    RETURNING id, event_id
+)
+INSERT INTO cases (decision_id, status, resolved_by, resolved_at, taken_by, taken_until)
+SELECT decided.id, status,
+       CASE WHEN status <> 'open' THEN (SELECT min(id::text)::uuid FROM people) END,
+       CASE WHEN status <> 'open' THEN now() END,
+       people.id, now() + minutes * interval '1 minute'
+FROM decided JOIN saved ON saved.id = event_id JOIN wanted ON number::text = idempotency_key
+LEFT JOIN people ON email = person || '@example.com'
+"""
+HOLDERS = """
+SELECT c.external_ref, split_part(u.email, '@', 1),
+       round(extract(epoch FROM h.taken_until - now()) / 60)
+FROM case_holders h JOIN customers c ON c.id = h.customer_id JOIN users u ON u.id = h.taken_by
+ORDER BY 1
+"""
+TAKEN = """
+SELECT c.external_ref, k.status, split_part(u.email, '@', 1), count(*)
+FROM cases k JOIN decisions d ON d.id = k.decision_id JOIN events e ON e.id = d.event_id
+JOIN customers c ON c.id = e.customer_id LEFT JOIN users u ON u.id = k.taken_by
+GROUP BY 1, 2, 3 ORDER BY 1, 2
+"""
+
+
+def test_taken_cases_stay_with_the_person(settings: Settings) -> None:
+    own = settings.model_copy(update={"postgres_db": "riskshield_test_backfill"})
+    recreate_database(own)
+    config = alembic_config(own)
+    command.upgrade(config, "9c1f4e6a2d70")
+    run(own, TAKEN_BEFORE_HOLDERS)
+    command.upgrade(config, "head")
+    # The one who took theirs last has all of them.
+    assert [tuple(row) for row in run(own, HOLDERS)] == [
+        ("one person", "first", 30),
+        ("two people", "last", 60),
+    ]
+    wrong = """
+        SELECT count(*), count(*) FILTER (WHERE k.customer_id <> e.customer_id)
+        FROM cases k JOIN decisions d ON d.id = k.decision_id JOIN events e ON e.id = d.event_id
+    """
+    assert [tuple(row) for row in run(own, wrong)] == [(7, 0)]
+
+    command.downgrade(config, "9c1f4e6a2d70")
+    assert [tuple(row) for row in run(own, TAKEN)] == [
+        ("forgotten", "open", None, 1),
+        ("nobody", "open", None, 1),
+        ("one person", "approved", None, 1),
+        ("one person", "open", "first", 1),
+        ("two people", "open", "last", 3),
     ]

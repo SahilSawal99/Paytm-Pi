@@ -1,7 +1,7 @@
 """What the dashboard pages read and send."""
 
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -27,6 +27,8 @@ class OverviewResponse(BaseModel):
     blocked_amount_paise: int
     # Every open case, whatever the time range.
     open_cases: int
+    # How many customers those cases are about.
+    waiting_customers: int
 
 
 class ExtraCheckResponse(BaseModel):
@@ -141,6 +143,24 @@ class CaseSummary(BaseModel):
     taken_by: str | None
 
 
+class WaitingCustomer(BaseModel):
+    """A customer's open cases, together."""
+
+    customer_id: str
+    # The one to open first: the shortest time left, or the longest wait if none was held.
+    case_id: UUID
+    held: int
+    blocked: int
+    amount_paise: int
+    # The ones that decided the outcomes, each of them once.
+    rules: list[str]
+    # Since when the first one has been waiting.
+    created_at: datetime
+    # The shortest time left. Empty if all of them were blocked.
+    decide_by: datetime | None
+    taken_by: str | None
+
+
 class CaseNoteResponse(BaseModel):
     id: UUID
     author: str
@@ -166,12 +186,31 @@ class CaseDetail(BaseModel):
     # Whether the customer's payments are stopped now. If so, a held payment can't be approved.
     payments_stopped: bool
     notes: list[CaseNoteResponse]
+    # The customer's other cases: open ones by time left, then what was decided lately.
+    others: list[CaseSummary]
 
 
 class CaseNoteCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     body: NoteText
+
+
+MOST_TOGETHER = 100
+
+
+class CasesReject(BaseModel):
+    """Only those that staff have seen, so one that has just come in isn't rejected too."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    case_ids: Annotated[list[UUID], Field(min_length=1, max_length=MOST_TOGETHER)]
+
+
+class CasesRejected(BaseModel):
+    rejected: list[UUID]
+    # Someone has just decided on these, or their time ran out.
+    left_out: list[CaseSummary]
 
 
 class CaseTake(BaseModel):

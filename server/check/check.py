@@ -371,12 +371,13 @@ async def check_alerts(client: httpx.AsyncClient, server: Server, report: Report
     report("a test message reaches Slack", "Sent." in told and len(arrived) == 1, told)
 
     me = (await client.get("/api/auth/me")).json()["email"]
-    waiting = (await client.get("/api/cases?taken=nobody")).json()["items"][:2]
-    taken = (await client.post(f"/api/cases/{waiting[0]['id']}/take", json={})).json()
+    # Taking a case takes all of its customer's, so these are of two customers.
+    waiting = (await client.get("/api/cases/waiting?taken=nobody")).json()["items"][:2]
+    taken = (await client.post(f"/api/cases/{waiting[0]['case_id']}/take", json={})).json()
     left = datetime.fromisoformat(taken["taken_until"]) - datetime.now(UTC)
     works = taken["taken_by"] == me and timedelta(hours=2.9) < left <= timedelta(hours=3)
     report("a case can be taken, for as long as the settings say", works, taken)
-    ids = ", ".join(f"'{case['id']}'" for case in waiting)
+    ids = ", ".join(f"'{customer['case_id']}'" for customer in waiting)
     server.sql(f"UPDATE cases SET created_at = now() - interval '5 hours' WHERE id IN ({ids})")  # noqa: S608
 
     # It looks when it starts, and then every minute.

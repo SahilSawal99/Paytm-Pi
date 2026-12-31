@@ -1,19 +1,17 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 from fastapi import FastAPI
 from httpx import AsyncClient
-from sqlalchemy import func, select, text, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import AuditLog, Case, Decision, User
+from app.models import AuditLog, Case, CaseHolder
 from tests.conftest import API_KEY, signed_in
 from tests.test_dashboard_api import HELD_AMOUNT, held_case
-from tests.test_schema import make_event
 
 pytestmark = pytest.mark.usefixtures("seeded")
 
@@ -48,8 +46,11 @@ async def read(person: AsyncClient, case_id: str) -> Any:
 
 async def set_time_left(app: FastAPI, case_id: str, left: timedelta) -> None:
     async with AsyncSession(app.state.engine) as session, session.begin():
+        customer = select(Case.customer_id).where(Case.id == case_id).scalar_subquery()
         await session.execute(
-            update(Case).where(Case.id == case_id).values(taken_until=func.now() + left)
+            update(CaseHolder)
+            .where(CaseHolder.customer_id == customer)
+            .values(taken_until=func.now() + left)
         )
 
 
@@ -83,7 +84,10 @@ async def test_everyone_sees_who_has_a_case(
     assert (await read(admin, case_id))["taken_by"] is None
 
     payment = {"customer_id": customer, "amount_paise": HELD_AMOUNT, "outcome": "hold"}
-    assert await actions(app, case_id) == [("case.taken", payment), ("case.given_back", payment)]
+    assert await actions(app, case_id) == [
+        ("case.taken", {**payment, "cases": 1}),
+        ("case.given_back", payment),
+    ]
 
 
 async def test_taking_a_case_again_changes_nothing(
@@ -253,70 +257,3 @@ async def test_only_staff_can_take_cases(client: AsyncClient, case_id: str, path
 async def test_invalid_requests_are_refused(analyst: AsyncClient, case_id: str, body: Any) -> None:
     assert (await analyst.post(f"/api/cases/{case_id}/take", json=body)).status_code == 422
     assert (await read(analyst, case_id))["taken_by"] is None
-
-
-async def test_finding_cases_by_who_has_them(
-    app: FastAPI, client: AsyncClient, analyst: AsyncClient, admin: AsyncClient, customer: str
-) -> None:
-    cases = [await held_case(client, analyst, customer) for _ in range(5)]
-    mine, also_mine, theirs, forgotten, closed = cases
-    for case in (also_mine, mine, forgotten):
-        await take(analyst, case)
-    await take(admin, theirs)
-    await set_time_left(app, forgotten, timedelta(seconds=-1))
-    await admin.post(f"/api/cases/{closed}/reject")
-
-    async def found(**params: str) -> list[tuple[str, str | None]]:
-        items: list[tuple[str, str | None]] = []
-        page = 1
-        while True:
-            query = {**params, "page": str(page), "page_size": "100"}
-            body = (await analyst.get("/api/cases", params=query)).json()
-            items += [
-                (item["id"], item["taken_by"])
-                for item in body["items"]
-                if item["customer_id"] == customer
-            ]
-            if page * 100 >= body["total"]:
-                return items
-            page += 1
-
-    me, colleague = await email(analyst), await email(admin)
-    # The longest wait comes first, whoever has it.
-    assert await found(status="open") == [
-        (mine, me),
-        (also_mine, me),
-        (theirs, colleague),
-        (forgotten, None),
-    ]
-    assert await found(taken="me") == [(mine, me), (also_mine, me)]
-    assert await found(taken="nobody") == [(forgotten, None)]
-    assert await found(taken="nobody", status="open", outcome="hold") == [(forgotten, None)]
-    assert await found(taken="nobody", status="rejected") == []
-    assert (await analyst.get("/api/cases?taken=me")).json()["total"] == 2
-    assert (await analyst.get("/api/cases?taken=them")).status_code == 422
-
-
-@pytest.mark.parametrize(
-    "values",
-    [
-        "taken_by = NULL, taken_until = now()",
-        "taken_by = :person, taken_until = NULL",
-        "taken_by = :person, taken_until = now(), status = 'approved', resolved_by = :person,"
-        " resolved_at = now()",
-    ],
-)
-async def test_the_database_refuses_half_taken_cases(session: AsyncSession, values: str) -> None:
-    event = await make_event(session)
-    person = User(email=f"{uuid4()}@example.com", password_hash="unused", role="analyst")  # noqa: S106
-    session.add_all([event, person])
-    await session.flush()
-    decision = Decision(event_id=event.id, outcome="hold", reasons=[], facts={}, latency_ms=1.0)
-    session.add(decision)
-    await session.flush()
-    case = Case(decision_id=decision.id)
-    session.add(case)
-    await session.flush()
-    ids: dict[str, UUID] = {"case": case.id, "person": person.id}
-    with pytest.raises(IntegrityError, match="ck_cases_taken"):
-        await session.execute(text(f"UPDATE cases SET {values} WHERE id = :case"), ids)  # noqa: S608

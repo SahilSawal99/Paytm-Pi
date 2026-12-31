@@ -24,6 +24,7 @@ from app.models import (
     Alert,
     ApiKey,
     Case,
+    CaseHolder,
     Customer,
     Decision,
     Device,
@@ -120,9 +121,17 @@ class World:
         await self.session.flush()
         return stop
 
-    async def case(self, at: datetime, **values: Any) -> None:
-        (decision,) = await self.pay(await self.customers(1), at, "hold")
-        self.session.add(Case(decision_id=decision.id, created_at=at, **values))
+    async def case(
+        self, at: datetime, *, taken_until: datetime | None = None, **values: Any
+    ) -> None:
+        (customer,) = await self.customers(1)
+        (decision,) = await self.pay([customer], at, "hold")
+        of = {"decision_id": decision.id, "customer_id": customer.id}
+        self.session.add(Case(**of, created_at=at, **values))
+        if taken_until:
+            self.session.add(
+                CaseHolder(customer_id=customer.id, taken_by=self.staff.id, taken_until=taken_until)
+            )
         await self.session.flush()
 
 
@@ -286,7 +295,7 @@ async def test_how_much_of_an_account_id_is_shown(
 
 async def test_cases_that_wait_too_long(world: World) -> None:
     await world.case(NOW - 4 * HOUR)
-    done = {"status": "approved", "resolved_by": world.staff.id, "resolved_at": NOW}
+    done: dict[str, Any] = {"status": "approved", "resolved_by": world.staff.id, "resolved_at": NOW}
     await world.case(NOW - DAY, **done)
     assert await cases_waiting(world.session, NOW, 4) is None
 
@@ -325,14 +334,13 @@ async def test_cases_that_wait_too_long(world: World) -> None:
 async def test_waiting_cases_say_how_many_nobody_has_taken(
     world: World, taken: int, forgotten: int, text: str
 ) -> None:
-    has = {"taken_by": world.staff.id, "taken_until": NOW + MINUTE}
     for _ in range(taken):
-        await world.case(NOW - 5 * HOUR, **has)
+        await world.case(NOW - 5 * HOUR, taken_until=NOW + MINUTE)
     for _ in range(forgotten):
-        await world.case(NOW - 5 * HOUR, **{**has, "taken_until": NOW})
+        await world.case(NOW - 5 * HOUR, taken_until=NOW)
     # Not waiting for long, or too late to decide, so they aren't counted at all.
     await world.case(NOW - HOUR)
-    await world.case(NOW - 30 * HOUR, decide_by=NOW, **has)
+    await world.case(NOW - 30 * HOUR, decide_by=NOW, taken_until=NOW + MINUTE)
     await world.case(NOW - 30 * HOUR, decide_by=NOW)
 
     alert = await cases_waiting(world.session, NOW, 4)
@@ -342,7 +350,7 @@ async def test_waiting_cases_say_how_many_nobody_has_taken(
 
 
 async def test_cases_of_someone_disabled_count_as_not_taken(world: World) -> None:
-    await world.case(NOW - 5 * HOUR, taken_by=world.staff.id, taken_until=NOW + HOUR)
+    await world.case(NOW - 5 * HOUR, taken_until=NOW + HOUR)
     world.staff.is_active = False
     alert = await cases_waiting(world.session, NOW, 4)
     assert alert and "Nobody has taken it." in alert.message

@@ -276,7 +276,8 @@ async def test_finding_expired_cases(
     first, second = await case_of(analyst, waiting), await case_of(analyst, late)
     await take(analyst, second)
     assert await open_cases() == before + 2
-    assert set(await cases("taken=me")) == {second}
+    # Taking one takes all of the customer's.
+    assert set(await cases("taken=me")) == {first, second}
 
     await set_time_left(app, late, -SECOND)
     assert await open_cases() == before + 1
@@ -284,8 +285,8 @@ async def test_finding_expired_cases(
     assert await cases("status=expired") == {second: "expired"}
     assert await cases("") == {first: "open", second: "expired"}
     assert await cases("status=rejected") == {}
-    assert await cases("taken=me") == {}
-    assert await cases("taken=nobody") == {first: "open"}
+    assert await cases("taken=me") == {first: "open"}
+    assert await cases("taken=nobody") == {}
 
 
 # --- Blocked payments ---

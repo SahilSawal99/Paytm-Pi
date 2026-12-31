@@ -28,12 +28,17 @@ async def overview(
         query = query.where(Decision.created_at > func.now() - range.length)
     total, payments, allowed, blocked_amount = (await session.execute(query)).one()
 
-    open_cases = await session.scalar(select(func.count()).select_from(Case).where(is_open()))
+    open_cases, waiting_customers = (
+        await session.execute(
+            select(func.count(), func.count(Case.customer_id.distinct())).where(is_open())
+        )
+    ).one()
     return OverviewResponse(
         total_events=total,
         payments=payments,
         allowed_payments=allowed,
         approval_rate=allowed / payments if payments else None,
         blocked_amount_paise=int(blocked_amount),
-        open_cases=open_cases or 0,
+        open_cases=open_cases,
+        waiting_customers=waiting_customers,
     )

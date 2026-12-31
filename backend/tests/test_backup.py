@@ -176,6 +176,7 @@ async def use_every_table(settings: Settings) -> None:
                 "/api/devices/dev_cust_a/review", json={"verdict": "fraud", "note": NOTE}
             )
             assert noted.status_code == reviewed.status_code == marked.status_code == 201
+            assert (await client.post(f"/api/cases/{case}/take", json={})).status_code == 200
             reported = await client.post(
                 "/v1/reports",
                 headers={"X-API-Key": API_KEY},
@@ -512,6 +513,7 @@ def test_an_older_backup_is_brought_up_to_date(own: Settings, tmp_path: Path) ->
     # That version had none of these, so there are none to bring back.
     newer = (
         "alerts",
+        "case_holders",
         "case_messages",
         "device_reviews",
         "extra_checks",

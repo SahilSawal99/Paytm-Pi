@@ -95,7 +95,7 @@ async def test_case_cannot_be_resolved_without_a_reviewer(session: AsyncSession)
     decision = Decision(event_id=event.id, outcome="hold", reasons=[], facts={}, latency_ms=1.0)
     session.add(decision)
     await session.flush()
-    session.add(Case(decision_id=decision.id, status="approved"))
+    session.add(Case(decision_id=decision.id, customer_id=event.customer_id, status="approved"))
     with pytest.raises(IntegrityError, match="ck_cases_resolution"):
         await session.flush()
 

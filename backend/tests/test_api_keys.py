@@ -182,7 +182,8 @@ async def test_the_old_key_can_work_for_24_more_hours(
 
     await pass_time(datetime.now(UTC) + timedelta(minutes=1))
     assert await tried(client, old) == ON
-    await pass_time(datetime.now(UTC))
+    # The database's clock can be a few milliseconds behind this one.
+    await pass_time(datetime.now(UTC) - timedelta(seconds=1))
     assert await tried(client, old) == OFF
     assert await tried(client, new["key"]) == ON
     assert (await shown(admin, name))["old_key_works_until"] is None

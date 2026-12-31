@@ -118,8 +118,8 @@ def _save_decision() -> Select[UUID]:
     case = (
         insert(Case)
         .from_select(
-            [Case.decision_id, Case.decide_by],
-            select(decision.c.id, *_values(Case.decide_by)).where(
+            [Case.decision_id, Case.customer_id, Case.decide_by],
+            select(decision.c.id, *_values(Case.customer_id, Case.decide_by)).where(
                 bindparam("needs_review", type_=Boolean)
             ),
         )
@@ -228,6 +228,7 @@ async def decide(
                 "reasons": reasons,
                 "facts": facts,
                 "latency_ms": decision.latency_ms,
+                "customer_id": event.customer_id,
                 # If the customer asked for the block, there is nothing to review.
                 "needs_review": bool(payment) and outcome in NEEDS_REVIEW and not stopped,
                 "decide_by": event.received_at + timedelta(hours=decide_hours)

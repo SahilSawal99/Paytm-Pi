@@ -1,4 +1,4 @@
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -7,7 +7,15 @@ from app.api.dependencies import CurrentUser, SessionDep, SettingsDep
 from app.models import User
 from app.models.enums import CaseStatus, Outcome, TakenBy
 from app.schemas.common import Page, PageParams
-from app.schemas.dashboard import CaseDetail, CaseNoteCreate, CaseSummary, CaseTake
+from app.schemas.dashboard import (
+    CaseDetail,
+    CaseNoteCreate,
+    CasesReject,
+    CasesRejected,
+    CaseSummary,
+    CaseTake,
+    WaitingCustomer,
+)
 from app.services import cases as service
 from app.services.payment_stops import PaymentsStoppedError
 
@@ -37,6 +45,42 @@ async def list_cases(
     )
 
 
+@router.get("/waiting")
+async def list_waiting(
+    user: CurrentUser,
+    session: SessionDep,
+    page: Annotated[PageParams, Depends()],
+    outcome: Literal[Outcome.HOLD, Outcome.BLOCK] | None = None,
+    taken: TakenBy | None = None,
+) -> Page[WaitingCustomer]:
+    """Customers with open cases, the shortest time left first. Those with only blocked payments
+    come last.
+    """
+    return await service.list_waiting(session, page, user, outcome=outcome, taken=taken)
+
+
+@router.post("/reject")
+async def reject_cases(
+    body: CasesReject, request: Request, user: CurrentUser, session: SessionDep
+) -> CasesRejected:
+    """Several of one customer's cases. The answer says which ones were decided or had expired just
+    before, and those stay as they are.
+    """
+    try:
+        return await service.reject_cases(session, request, user, body.case_ids)
+    except service.CaseNotFoundError:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "One of these cases doesn't exist."
+        ) from None
+    except service.SeveralCustomersError:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "Only cases of the same customer can be rejected together.",
+        ) from None
+    except service.CaseTakenError as error:
+        raise _taken(error) from None
+
+
 @router.get("/{case_id}")
 async def get_case(case_id: UUID, user: CurrentUser, session: SessionDep) -> CaseDetail:
     try:
@@ -54,7 +98,7 @@ async def take_case(
     session: SessionDep,
     settings: SettingsDep,
 ) -> CaseDetail:
-    """Nothing changes for someone who already has it."""
+    """Takes all of the customer's open cases. Nothing changes for someone who already has them."""
     try:
         return await service.take_case(
             session,
@@ -127,7 +171,7 @@ async def add_note(
 def _taken(error: service.CaseTakenError) -> HTTPException:
     return HTTPException(
         status.HTTP_409_CONFLICT,
-        f"{error.holder} has taken this case. To work on it, take it over from them first.",
+        f"{error.holder} has taken this customer's cases. To work on them, take them over first.",
     )
 
 

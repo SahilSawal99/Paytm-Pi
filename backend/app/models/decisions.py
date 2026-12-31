@@ -71,16 +71,13 @@ class Case(Base):
             name="resolution",
         ),
         CheckConstraint(
-            "(taken_by IS NULL) = (taken_until IS NULL) AND (status = 'open' OR taken_by IS NULL)",
-            name="taken",
-        ),
-        CheckConstraint(
             "(answered_at IS NULL) = (go_ahead IS NULL)"
             " AND (go_ahead IS NULL OR decide_by IS NOT NULL)"
             " AND (go_ahead IS NOT TRUE OR status = 'approved')",
             name="answer",
         ),
         Index(None, "status", "created_at"),
+        Index(None, "customer_id", "created_at"),
         # Finds what the payment system still has to be told: see messages.py.
         Index(
             "ix_cases_not_asked_about",
@@ -91,18 +88,29 @@ class Case(Base):
 
     id: Mapped[UuidPk]
     decision_id: Mapped[UUID] = mapped_column(ForeignKey("decisions.id"), unique=True)
+    # The one who made the payment. Repeated here, because finding it takes two more tables.
+    customer_id: Mapped[UUID] = mapped_column(ForeignKey("customers.id"))
     status: Mapped[str] = mapped_column(String(20), server_default=text("'open'"))
     resolved_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
     resolved_at: Mapped[datetime | None]
-    # Who is working on it. Only until then, and only while they can sign in: see is_holder().
-    taken_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
-    taken_until: Mapped[datetime | None]
     # When the payment system stops waiting. Empty after a block, because that payment is over.
     decide_by: Mapped[datetime | None]
     # The first final answer that the payment system got, and whether it may send the money.
     answered_at: Mapped[datetime | None]
     go_ahead: Mapped[bool | None]
     created_at: Mapped[CreatedAt]
+
+
+class CaseHolder(Base):
+    """Who is working on a customer's open cases, also those that are still to come. Only until
+    then, and only while they can sign in: see is_holder() in cases.py.
+    """
+
+    __tablename__ = "case_holders"
+
+    customer_id: Mapped[UUID] = mapped_column(ForeignKey("customers.id"), primary_key=True)
+    taken_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    taken_until: Mapped[datetime]
 
 
 class CaseMessage(Base):
