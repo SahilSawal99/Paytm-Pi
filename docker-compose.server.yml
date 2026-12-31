@@ -109,6 +109,26 @@ services:
     depends_on:
       migrate: { condition: service_completed_successfully }
 
+  # Looks for what needs a person, and tells the team on Slack.
+  alerts:
+    <<: *api
+    command: ["python", "-m", "app.alerts"]
+    environment:
+      <<: *settings
+      # Its first address is where the links in the messages go.
+      ALLOWED_ORIGINS: '["https://${DOMAIN}"]'
+      SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL-}
+      ALERT_CASE_HOURS: ${ALERT_CASE_HOURS:-4}
+    networks: [data, outside]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.alerts", "--check"]
+      interval: 5m
+      timeout: 30s
+      start_period: 1m
+      start_interval: 2s
+
   backup:
     <<: *service
     build: { context: backend, target: backup }
@@ -173,7 +193,7 @@ networks:
   front:
   # The databases can't be reached from the proxy or the dashboard, and can't reach the internet.
   data: { internal: true }
-  # Only so that backups can be copied elsewhere.
+  # Only so that backups can be copied elsewhere, and alerts sent.
   outside:
 
 volumes:

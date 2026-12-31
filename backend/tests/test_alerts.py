@@ -454,7 +454,11 @@ async def test_a_database_that_is_not_up_to_date_is_explained(
 @pytest.mark.parametrize(
     ("answer", "message"),
     [
-        (httpx.Response(404, text="no_service"), "Slack answered 404 no_service."),
+        (
+            httpx.Response(404, text="no_service"),
+            "Slack answered 404 no_service. Is SLACK_WEBHOOK_URL in .env still right?",
+        ),
+        (httpx.Response(400, text="invalid_payload"), "Slack answered 400 invalid_payload."),
         (httpx.Response(500, text=f"<html>{ADDRESS}</html>"), "Slack answered 500."),
         (httpx.Response(302, headers={"location": "https://example.com"}), "Slack answered 302."),
         (httpx.ReadTimeout(ADDRESS), "Slack can't be reached (ReadTimeout)."),
@@ -465,6 +469,30 @@ async def test_problems_are_explained_without_the_address(
 ) -> None:
     with pytest.raises(SlackError, match=f"^{re.escape(message)}$"):
         await post(Slack(answer).client(), SecretStr(ADDRESS), "hello")
+
+
+def run_with(monkeypatch: pytest.MonkeyPatch, *arguments: str) -> None:
+    monkeypatch.setattr("sys.argv", ["app.alerts", *arguments])
+    program.main()
+
+
+def test_a_test_message_says_whether_it_arrived(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    slack = Slack(httpx.Response(200, text="ok"), httpx.Response(403, text="invalid_token"))
+    clients = [slack.client(), slack.client()]
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **_: clients.pop())
+    monkeypatch.setenv("SLACK_WEBHOOK_URL", ADDRESS)
+    run_with(monkeypatch, "--test")
+    assert capsys.readouterr().out.startswith("Sent.")
+    [text] = slack.got
+    assert text.startswith("*Test message:*")
+    with pytest.raises(SystemExit, match=r"^Not sent\. Slack answered 403 invalid_token\."):
+        run_with(monkeypatch, "--test")
+
+    monkeypatch.setenv("SLACK_WEBHOOK_URL", "")
+    with pytest.raises(SystemExit, match=r"^Not sent\. SLACK_WEBHOOK_URL in \.env is empty\."):
+        run_with(monkeypatch, "--test")
 
 
 def test_a_rule_name_cannot_notify_everyone_or_add_a_link() -> None:
@@ -601,6 +629,8 @@ async def test_the_page_knows_whether_the_program_runs(
     # Still so while it waits for the next minute.
     await asyncio.sleep(0.2)
     assert (await read(staff))["running"] is True
+    assert await program.check() is True
     running.cancel()
     await asyncio.gather(running, return_exceptions=True)
     await wait_until_running(False)
+    assert await program.check() is False

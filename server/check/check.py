@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.13"
-# dependencies = ["httpx>=0.28"]
+# dependencies = ["httpx>=0.28", "trustme>=1.2"]
 # ///
 """Try the whole server setup on your own computer: uv run server/check/check.py
 
@@ -32,6 +32,7 @@ from typing import Any
 from uuid import uuid4
 
 import httpx
+import trustme
 
 ROOT = Path(__file__).resolve().parents[2]
 PROJECT = "riskshield-server-check"
@@ -78,10 +79,13 @@ class Server:
                 name, _, value = line.partition("=")
                 settings[name] = secrets.token_hex(24) if value == "change-me" else value
         del settings["COMPOSE_FILE"]
+        webhook = f"/services/{secrets.token_hex(12)}"
         settings |= {
             "DOMAIN": DOMAIN,
             "ACME_SERVER": "https://pebble:14000/dir",
             "CHECK_FOLDER": str(self.folder),
+            "SLACK_WEBHOOK_URL": f"https://hooks.slack.com{webhook}",
+            "WEBHOOK_PATH": webhook,
             "BACKUP_FOLDER": str(self.folder / "backups"),
             "BACKUP_BUCKET": "riskshield",
             "BACKUP_ENDPOINT": "http://storage:9000",
@@ -213,7 +217,7 @@ async def check_front_door(client: httpx.AsyncClient, server: Server, report: Re
     report("only the proxy can be reached from outside", services == {"proxy"}, published)
     users = {
         name: server.compose("exec", "-T", name, "id", "-u").strip()
-        for name in ("api", "web", "backup")
+        for name in ("api", "web", "alerts", "backup")
     }
     report("our code doesn't run as root", "0" not in users.values(), users)
 
@@ -312,6 +316,38 @@ async def check_decisions(client: httpx.AsyncClient, server: Server, report: Rep
     ).split("|")
     print(f"        {sum(len(s.events) for s in stories)} requests in {seconds:.0f} seconds.")
     print(f"        Half took under {timing[0]} ms in the API, 99% under {timing[1]} ms.")
+
+
+async def check_alerts(client: httpx.AsyncClient, server: Server, report: Report) -> None:
+    """The simulator has just sent payments, some of them until the customer stopped them all."""
+
+    def messages() -> list[str]:
+        lines = server.compose("logs", "--no-log-prefix", "slack").splitlines()
+        return [json.loads(line) for line in lines if line.startswith('"')]
+
+    test = ["exec", "-T", "alerts", "python", "-m", "app.alerts", "--test"]
+    told = server.compose(*test, check=False)
+    arrived = [text for text in messages() if text.startswith("*Test message:*")]
+    report("a test message reaches Slack", "Sent." in told and len(arrived) == 1, told)
+
+    # It looks when it starts, and then every minute.
+    server.compose("restart", "alerts")
+    found: dict[str, Any] = {}
+    for _ in range(60):
+        await asyncio.sleep(0.5)
+        found = (await client.get("/api/alerts?kind=kill_switch")).json()
+        if found["items"] and found["items"][0]["slack"] == "sent":
+            break
+    [alert, *_] = found["items"] or [None]
+    works = found["running"] and alert and alert["slack"] == "sent"
+    report("a used kill switch is noticed, and sent to Slack", works, found)
+    sent = [text for text in messages() if text.startswith("*Kill switch used:*")]
+    link = f"<https://{DOMAIN}/alerts|"
+    works = len(sent) == 1 and alert and alert["message"] in sent[0] and link in sent[0]
+    report("Slack got it once, with a link to the dashboard", works, sent)
+    accounts = [account["account_id"] for account in alert["accounts"]] if alert else []
+    hidden = accounts and not any(account in text for account in accounts for text in messages())
+    report("Slack isn't told whose payments were stopped", hidden, accounts)
 
 
 async def flood(
@@ -422,7 +458,7 @@ def check_backups(server: Server, report: Report) -> None:
     refused = server.compose(*restore, "--yes", f"/app/backups/{newest.name}", check=False)
     report("a restore is refused while the API runs", "Stop the API" in refused, refused)
 
-    server.compose("stop", "api")
+    server.compose("stop", "api", "alerts")
     # As on a new server, where only the copy elsewhere is left.
     newest.unlink()
     server.compose(
@@ -489,6 +525,7 @@ async def run_checks(server: Server, report: Report) -> None:
         await check_sign_in(client, server, report)
         await check_api_keys(client, report)
         await check_decisions(client, server, report)
+        await check_alerts(client, server, report)
         await check_floods(client, server, report)
         check_backups(server, report)
         show_memory(server)
@@ -508,6 +545,12 @@ def main() -> None:
         # As docs/server.md says. On a Mac, Docker takes care of it.
         os.chown(folder / "backups", 1000, 1000)
     (folder / "storage" / "riskshield").mkdir(parents=True)
+    (folder / "slack").mkdir()
+    authority = trustme.CA()
+    authority.cert_pem.write_to_path(folder / "slack" / "authority.pem")
+    authority.issue_cert("hooks.slack.com").private_key_and_cert_chain_pem.write_to_path(
+        folder / "slack" / "certificate.pem"
+    )
     server, report = Server(folder), Report()
     print("Building. The first time takes a few minutes.")
     try:

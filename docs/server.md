@@ -1,7 +1,7 @@
 # Put RiskShield on a server
 
-Everything runs on one Linux server: the dashboard, the API, both databases, HTTPS and daily
-backups. Use made-up data only, as on your own computer.
+Everything runs on one Linux server: the dashboard, the API, both databases, HTTPS, daily backups
+and alerts. Use made-up data only, as on your own computer.
 
 ## What you need
 
@@ -92,6 +92,17 @@ Storage other than R2 also needs `BACKUP_PROVIDER`, with a name from
 
 The files aren't encrypted by RiskShield, and they hold password hashes.
 
+## Get alerts in Slack
+
+The program that looks for alerts always runs here, and **Alerts** in the dashboard shows what it
+found. To get them in Slack too:
+
+1. Make an address for your channel, as the README describes under
+   [Alerts](../README.md#alerts).
+2. Put it in `.env` after `SLACK_WEBHOOK_URL=`.
+3. Run `docker compose up --detach --wait`.
+4. Send a test message: `docker compose exec alerts python -m app.alerts --test`
+
 ## Look after it
 
 Run these on the server, in the `riskshield` folder:
@@ -110,14 +121,15 @@ To update RiskShield, make a backup, run `git push server main` on your computer
 `docker compose up --detach --build --wait` on the server. The database is brought up to date
 by itself.
 
-**Nobody is told when something breaks.** Look at `docker compose ps` now and then. `backup` turns
-"unhealthy" when there has been no complete backup for 26 hours. A free uptime service can watch
-`https://your-domain/health` for the rest.
+**Nobody is told when the server breaks.** Alerts are about payments. If RiskShield is down, they
+stop too. Look at `docker compose ps` now and then. `backup` turns "unhealthy" when there has been
+no complete backup for 26 hours, and `alerts` when nothing is looking for alerts. A free uptime
+service can watch `https://your-domain/health` for the rest.
 
 ## Restore a backup
 
 ```bash
-docker compose stop api
+docker compose stop api alerts
 docker compose run --rm backup python -m app.restore /app/backups/FILE.dump
 docker compose up --detach --wait
 ```

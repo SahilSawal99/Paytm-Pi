@@ -3,14 +3,14 @@
 from collections import defaultdict
 from uuid import UUID
 
-from sqlalchemy import column, exists, func, select, table
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Alert, Customer, PaymentStop, User
 from app.models.enums import AlertKind, SlackStatus
 from app.schemas.alerts import AlertItem, AlertsResponse, ManyStopped, StoppedAccount
 from app.schemas.common import PageParams
-from app.services.alerts import KEEP_TRYING, PROGRAM
+from app.services.alerts import KEEP_TRYING, is_running
 
 ACCOUNTS_PER_ALERT = 10
 
@@ -50,7 +50,7 @@ async def list_alerts(
         total=total or 0,
         page=page.page,
         page_size=page.page_size,
-        running=await _is_running(session),
+        running=await is_running(session),
     )
 
 
@@ -83,17 +83,3 @@ async def _stopped_accounts(
                 StoppedAccount(account_id=account_id, stopped_by=email)
             )
     return accounts
-
-
-async def _is_running(session: AsyncSession) -> bool:
-    """Whether the program that looks for alerts has this database open. It keeps it open for as
-    long as it runs, so nothing has to be saved every minute only to know this.
-    """
-    connected = table("pg_stat_activity", column("datname"), column("application_name"))
-    query = select(
-        exists().where(
-            connected.c.datname == func.current_database(),
-            connected.c.application_name == PROGRAM,
-        )
-    )
-    return bool(await session.scalar(query))

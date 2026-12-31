@@ -2,9 +2,13 @@
 
     uv run python -m app.alerts
 
+    --test     only send a test message to Slack
+    --check    only say whether this is running already
+
 Runs beside the API, so a payment decision never waits for Slack.
 """
 
+import argparse
 import asyncio
 import re
 import sys
@@ -27,6 +31,7 @@ from app.services.alerts import (
     PROGRAM,
     TITLES,
     cases_waiting,
+    is_running,
     kill_switch_used,
     many_payments_stopped,
 )
@@ -39,6 +44,8 @@ TIME_LIMIT_MS = 5_000
 # Any number that nothing else in this database locks.
 CHECKING = 7_204_113
 UNDEFINED_TABLE = "42P01"
+# Slack's answers when an address was never right, or no longer is.
+WRONG_ADDRESS = {403, 404, 410}
 
 Check = Callable[[AsyncSession, datetime], Awaitable[Alert | None]]
 
@@ -118,7 +125,10 @@ async def post(client: httpx.AsyncClient, address: SecretStr, text: str) -> None
     if response.status_code != httpx.codes.OK:
         # Slack explains itself in a word, such as no_service.
         reason = response.text if re.fullmatch(r"[a-z_]{1,50}", response.text) else ""
-        raise SlackError(f"Slack answered {response.status_code} {reason}".strip() + ".")
+        message = f"Slack answered {response.status_code} {reason}".strip() + "."
+        if response.status_code in WRONG_ADDRESS:
+            message += " Is SLACK_WEBHOOK_URL in .env still right?"
+        raise SlackError(message)
 
 
 def explain(error: Exception) -> str:
@@ -145,9 +155,44 @@ async def run() -> None:
         await engine.dispose()
 
 
-def main() -> None:
+async def send_test(alerts: AlertSettings) -> None:
+    if not alerts.slack_webhook_url.get_secret_value():
+        raise SlackError("SLACK_WEBHOOK_URL in .env is empty.")
+    async with httpx.AsyncClient(timeout=10) as client:
+        await post(
+            client,
+            alerts.slack_webhook_url,
+            "*Test message:* RiskShield can reach this channel. Its alerts will appear here.",
+        )
+
+
+async def check() -> bool:
+    engine = create_engine(get_settings().database_url)
     try:
-        asyncio.run(run())
+        async with AsyncSession(engine) as session:
+            return await is_running(session)
+    finally:
+        await engine.dispose()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="python -m app.alerts")
+    only = parser.add_mutually_exclusive_group()
+    only.add_argument("--test", action="store_true", help="only send a test message to Slack")
+    only.add_argument("--check", action="store_true", help="only say whether this is running")
+    args = parser.parse_args()
+    try:
+        if args.test:
+            asyncio.run(send_test(AlertSettings()))
+            print("Sent. The test message should be in your Slack channel now.")
+        elif args.check:
+            if not asyncio.run(check()):
+                sys.exit("Nothing is looking for alerts.")
+            print("Running.")
+        else:
+            asyncio.run(run())
+    except SlackError as error:
+        sys.exit(f"Not sent. {error}")
     except ValidationError as error:
         sys.exit(f"Please check .env. {error}")
     except KeyboardInterrupt:

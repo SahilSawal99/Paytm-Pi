@@ -18,6 +18,20 @@ services:
     ports: ["127.0.0.1:15000:15000"]
     networks: [front]
 
+  alerts:
+    environment: { SSL_CERT_FILE: /slack/authority.pem }
+    volumes: ["${CHECK_FOLDER}/slack:/slack:ro"]
+    depends_on: [slack]
+
+  # Stands in for Slack, at the real one's address.
+  slack:
+    image: python:3.13-slim-trixie
+    command: ["python", "-u", "/slack.py"]
+    environment: { WEBHOOK_PATH: "${WEBHOOK_PATH}" }
+    volumes: ["./server/check/slack.py:/slack.py:ro", "${CHECK_FOLDER}/slack:/slack:ro"]
+    networks:
+      outside: { aliases: [hooks.slack.com] }
+
   # Stands in for Cloudflare R2.
   storage:
     image: rclone/rclone:latest

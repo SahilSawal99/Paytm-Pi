@@ -90,7 +90,10 @@ Now open <http://localhost:3000>. After a restart of your computer, run
    is a link to those checks.
 6. Open **Accounts** and choose "Payments stopped" to find the customer with the stolen phone.
    Open the account to see their stop, and allow payments again.
-7. Sign in as the admin to edit **Rules** and read the **Audit log**.
+7. To see alerts, run `cd backend && uv run python -m app.alerts` in a fourth terminal and open
+   **Alerts**. Within a minute it finds that a customer stopped their payments, and usually that
+   many payments were stopped too. It works [without Slack](#alerts).
+8. Sign in as the admin to edit **Rules** and read the **Audit log**.
 
 To judge the payments yourself, add `--no-reports`. Results then counts fraud that got through as
 genuine until you mark it.
@@ -113,6 +116,7 @@ rule has checked the past payments, so tests of a rule leave them out.
 | Overview | Total events, approval rate, blocked amount, open cases |
 | Transactions | Every event, its decision and the reasons. Mark a payment as fraud or genuine |
 | Cases | Held and blocked payments to approve or reject, with notes and what is usual for the customer |
+| Alerts | What needed someone's attention, and whether Slack got it |
 | Accounts | Money in and out of each account, who it came from and went to, mule reviews, and stopping a customer's payments |
 | Rules | Admins create, edit and turn rules on or off. Analysts can read them |
 | Results | Fraud stopped and missed, genuine payments stopped, how each rule did, decision time |
@@ -336,17 +340,69 @@ This takes about two minutes and uses a database of its own (`riskshield_test_tr
 doesn't touch your data. The result is in [docs/risk-score.md](docs/risk-score.md). To learn from the
 same payments again, which takes seconds and gives the same result, add `--again`.
 
+## Alerts
+
+This looks for problems once a minute, for as long as it runs:
+
+```bash
+cd backend
+uv run python -m app.alerts
+```
+
+| Alert | When | How often |
+| --- | --- | --- |
+| Many payments stopped | In 15 minutes, 10 or more customers had a payment held or blocked, and that share is at least 3 times the usual share of the last 7 days | At most once an hour |
+| Kill switch used | A customer or staff stopped a customer's payments | At most once a minute, for all of them together |
+| Cases waiting | A case has been open for more than 4 hours. Change it with `ALERT_CASE_HOURS` in `.env` | At most every 4 hours |
+
+Each alert is on the **Alerts** page. To get them in a Slack channel too, make an address for the
+channel. Slack's free plan is enough. If a button has another name by now, look at
+[Slack's own steps](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/):
+
+1. Open <https://api.slack.com/apps> and sign in to your workspace. Choose **Create New App**,
+   **Pick features** and **Continue**. Name it "RiskShield" and choose the workspace.
+2. Choose **Incoming Webhooks** and switch on **Activate Incoming Webhooks**.
+3. Choose **Add New Webhook to Workspace**, then the channel, then **Authorize**. For a private
+   channel, you have to be in it.
+4. Copy the address and put it in `.env`, with nothing around it. It starts with
+   `https://hooks.slack.com/`:
+
+   ```
+   SLACK_WEBHOOK_URL=
+   ```
+
+5. Send a test message, and start the program again so that it reads the new address:
+
+   ```bash
+   uv run python -m app.alerts --test
+   ```
+
+- Anyone who has the address can post to your channel, so never share it. If it leaks, remove it in
+  Slack and make another. Slack also looks for leaked ones online and switches them off.
+- Slack gets counts, names of rules and the last 4 characters of account IDs. It never gets full
+  IDs, staff names, notes or amounts. Those are on the Alerts page.
+- An alert is saved first and then sent. While Slack can't be reached, it is tried again every minute
+  for an hour. If the program is cut off while sending, that alert may arrive twice.
+- Payments blocked by a customer's own stop don't count as stopped here, and one customer who
+  keeps trying counts once.
+- The links in the messages go to `http://localhost:3000`, so they work only on this computer. On a
+  server they go to your domain.
+- If RiskShield or this program is down, no alert comes. The Alerts page says so when the program
+  isn't running.
+
 ## Back up and restore
 
 A backup is one file with everything in the database: events, decisions, verdicts, cases, rules,
-staff, account reviews, payment stops and the audit log. You can make one while the app is running:
+staff, account reviews, payment stops, alerts and the audit log. You can make one while the app is
+running:
 
 ```bash
 cd backend
 uv run python -m app.backup
 ```
 
-It goes in the `backups` folder, which Git ignores. To put one back, stop the API, then:
+It goes in the `backups` folder, which Git ignores. To put one back, stop the API and the alerts
+program, then:
 
 ```bash
 cd backend
@@ -419,7 +475,7 @@ version of RiskShield is brought up to date.
 ## Put it on a server
 
 [docs/server.md](docs/server.md) explains how to run everything on one Linux server, with HTTPS,
-daily backups and limits for each IP address. To try that setup on your own computer, on spare
+daily backups, alerts and limits for each IP address. To try that setup on your own computer, on spare
 ports and with made-up passwords:
 
 ```bash

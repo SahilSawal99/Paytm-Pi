@@ -240,7 +240,10 @@ async def _check_unused(settings: Settings) -> None:
         raise BackupError(IN_USE)
 
 
-IN_USE = "The database is in use. Stop the API and anything else connected to it, then try again."
+IN_USE = (
+    "The database is in use. Stop the API, the alerts program and anything else connected to it,"
+    " then try again."
+)
 
 
 async def _summary(settings: Settings, database: str) -> Summary:
