@@ -171,7 +171,10 @@ async def use_every_table(settings: Settings) -> None:
             reviewed = await client.post(
                 "/api/accounts/cust_a/review", json={"verdict": "mule", "note": "Seen before"}
             )
-            assert noted.status_code == reviewed.status_code == 201
+            marked = await client.post(
+                "/api/devices/dev_cust_a/review", json={"verdict": "fraud", "note": NOTE}
+            )
+            assert noted.status_code == reviewed.status_code == marked.status_code == 201
             reported = await client.post(
                 "/v1/reports",
                 headers={"X-API-Key": API_KEY},
@@ -504,7 +507,7 @@ def test_an_older_backup_is_brought_up_to_date(own: Settings, tmp_path: Path) ->
     old = save_backup(own, folder=tmp_path / "old")
     assert restore(own, old, yes, folder=tmp_path / "saved")
     # That version had none of these, so there are none to bring back.
-    newer = ("alerts", "extra_checks", "payment_reviews", "payment_stops")
+    newer = ("alerts", "device_reviews", "extra_checks", "payment_reviews", "payment_stops")
     gone: dict[str, list[str]] = {table: [] for table in ("staff_sessions", *newer)}
     assert contents(own) == before | gone
     assert structure(own, tmp_path) == before_structure

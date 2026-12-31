@@ -103,10 +103,14 @@ class PaymentReview(Base):
         # A case has notes of its own.
         CheckConstraint("(source = 'staff') = (note IS NOT NULL)", name="note"),
         Index(None, "decision_id", "id"),
+        # Finds recent fraud from a device, for each payment it sends.
+        Index(None, "device_id", "verdict", "created_at"),
     )
 
     id: Mapped[UuidPk]
     decision_id: Mapped[UUID] = mapped_column(ForeignKey("decisions.id"))
+    # The one the payment came from. Repeated here, because finding it takes two more tables.
+    device_id: Mapped[UUID] = mapped_column(ForeignKey("devices.id"))
     verdict: Mapped[str] = mapped_column(String(20))
     source: Mapped[str] = mapped_column(String(20))
     note: Mapped[str | None] = mapped_column(Text)

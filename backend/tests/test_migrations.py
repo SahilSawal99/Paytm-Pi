@@ -101,6 +101,13 @@ def test_earlier_payments_get_transfers_and_verdicts(settings: Settings) -> None
         ("rejected", "fraud", "case", approved, "a@example.com"),
         ("unblocked", "genuine", "case", approved, "a@example.com"),
     ]
+    # Nor did a verdict say which device the payment came from.
+    devices = run(
+        own,
+        "SELECT external_ref, count(*) FROM payment_reviews JOIN devices ON devices.id = device_id"
+        " GROUP BY 1",
+    )
+    assert [tuple(row) for row in devices] == [("dev_1", 3)]
 
 
 def test_payments_without_a_decision_time_survive_going_back(settings: Settings) -> None:

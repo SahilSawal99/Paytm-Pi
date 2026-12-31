@@ -100,6 +100,8 @@ def test_the_model_never_learns_who_anyone_is(payments: list[Payment]) -> None:
         FieldName.PAYER_CLEARED,
         FieldName.CONFIRMED_MULE,
         FieldName.CHECKS_NOT_PASSED_24H,
+        FieldName.FRAUD_DEVICE,
+        FieldName.OTHERS_WITH_FRAUD_ON_DEVICE_30D,
     }
     assert set(FEATURES) < set(RULE_FIELDS)
     facts = payments[0].facts

@@ -17,6 +17,7 @@ class AuditCategory(StrEnum):
     RULE = "rule"
     CASE = "case"
     ACCOUNT = "account"
+    DEVICE = "device"
     PAYMENT = "payment"
     PASSWORD = "password"  # noqa: S105
     STAFF = "staff"

@@ -156,6 +156,27 @@ SEED_RULES = [
         ),
         outcome=Outcome.BLOCK,
     ),
+    RuleCreate(
+        name="Device used for fraud",
+        category=RuleCategory.ACCOUNT_TAKEOVER,
+        event_type=EventType.PAYMENT,
+        condition=ConditionGroup(
+            all=[Condition(field=FieldName.FRAUD_DEVICE, op=Operator.EQ, value=1)]
+        ),
+        outcome=Outcome.BLOCK,
+    ),
+    # Only a check, because families share devices. Staff decide whether to block it.
+    RuleCreate(
+        name="Recent fraud on this device",
+        category=RuleCategory.ACCOUNT_TAKEOVER,
+        event_type=EventType.PAYMENT,
+        condition=ConditionGroup(
+            all=[
+                Condition(field=FieldName.OTHERS_WITH_FRAUD_ON_DEVICE_30D, op=Operator.GTE, value=1)
+            ]
+        ),
+        outcome=Outcome.CHALLENGE,
+    ),
 ]
 
 

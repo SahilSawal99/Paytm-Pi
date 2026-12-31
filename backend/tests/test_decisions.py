@@ -340,6 +340,8 @@ async def test_decision_keeps_the_facts_and_rule_version_it_used(sender: Sender)
         "times_largest_payment_90d": 0,
         "earlier_payments_90d": 0,
         "checks_not_passed_24h": 0,
+        "fraud_device": 0,
+        "others_with_fraud_on_device_30d": 0,
     }
     assert decision.reasons[0]["rule_version"] == 1
     assert str(event.ip) == "203.0.113.7"

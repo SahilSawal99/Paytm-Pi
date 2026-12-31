@@ -17,11 +17,11 @@ from app.models import (
     Transfer,
     User,
 )
-from app.models.enums import AccountVerdict, CheckResult, EventType, Outcome
+from app.models.enums import AccountVerdict, CheckResult, DeviceVerdict, EventType, Outcome
 from app.rules.engine import enabled_rules
 from app.rules.fields import Facts, FieldName
 from app.schemas.accounts import AccountReviewResponse
-from app.services import audit
+from app.services import audit, devices
 from app.services.usual_payments import (
     HISTORY,
     is_known_payee,
@@ -149,7 +149,13 @@ def count_senders() -> Function[int]:
 
 
 def _about_payment(
-    customer_id: Any, payer: Any, payee: Any, since: Any, history_start: Any
+    customer_id: Any,
+    device_id: Any,
+    payer: Any,
+    payee: Any,
+    since: Any,
+    device_since: Any,
+    history_start: Any,
 ) -> Select[*tuple[Any, ...]]:
     received = (
         select(
@@ -173,6 +179,10 @@ def _about_payment(
         current_verdict(payee).scalar_subquery().label("payee"),
         payments_stopped(customer_id).scalar_subquery().label("stopped"),
         checks_not_passed(customer_id, since).scalar_subquery().label("checks_not_passed"),
+        devices.current_verdict(device_id).scalar_subquery().label("device"),
+        devices.others_with_fraud(device_id, customer_id, device_since)
+        .scalar_subquery()
+        .label("others_with_fraud"),
         is_known_payee(payer, payee, since).label("known_payee"),
         sent_to_new_payees(payer, since).label("sent_to_new_payees"),
         usual.c.payments.label("earlier_payments"),
@@ -185,9 +195,11 @@ def _about_payment(
 # Built once, because building it again for every payment takes noticeable time.
 ABOUT_PAYMENT = _about_payment(
     bindparam("customer_id", type_=Uuid),
+    bindparam("device_id", type_=Uuid),
     bindparam("payer", type_=String),
     bindparam("payee", type_=String),
     bindparam("since", type_=DateTime(timezone=True)),
+    bindparam("device_since", type_=DateTime(timezone=True)),
     bindparam("history_start", type_=DateTime(timezone=True)),
 )
 
@@ -205,16 +217,18 @@ async def look_up_payment(
     """How money has flowed through the payer's account, and what staff decided about it.
 
     Also how this payment compares with what is usual for the payer, how their extra checks ended,
-    and the rules to check it with.
+    whether the device was used for fraud, and the rules to check the payment with.
     """
     row = (
         await connection.execute(
             ABOUT_PAYMENT,
             {
                 "customer_id": event.customer_id,
+                "device_id": event.device_id,
                 "payer": payer_ref,
                 "payee": event.payee_ref,
                 "since": event.received_at - WINDOW,
+                "device_since": event.received_at - devices.RECENT,
                 "history_start": event.received_at - HISTORY,
             },
         )
@@ -241,6 +255,10 @@ async def look_up_payment(
         FieldName.TIMES_LARGEST_PAYMENT_90D: times(to_new_payees_paise, row.largest_payment or 0),
         FieldName.EARLIER_PAYMENTS_90D: row.earlier_payments,
         FieldName.CHECKS_NOT_PASSED_24H: row.checks_not_passed,
+        FieldName.FRAUD_DEVICE: int(row.device == DeviceVerdict.FRAUD),
+        FieldName.OTHERS_WITH_FRAUD_ON_DEVICE_30D: (
+            0 if row.device == DeviceVerdict.CLEARED else row.others_with_fraud
+        ),
     }
     return PaymentLookup(facts, bool(row.stopped), row.rules)
 

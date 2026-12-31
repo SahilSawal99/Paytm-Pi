@@ -25,6 +25,8 @@ class FieldName(StrEnum):
     TIMES_LARGEST_PAYMENT_90D = "times_largest_payment_90d"
     EARLIER_PAYMENTS_90D = "earlier_payments_90d"
     CHECKS_NOT_PASSED_24H = "checks_not_passed_24h"
+    FRAUD_DEVICE = "fraud_device"
+    OTHERS_WITH_FRAUD_ON_DEVICE_30D = "others_with_fraud_on_device_30d"
 
 
 # Yes or no facts are 1 or 0.
@@ -148,6 +150,22 @@ RULE_FIELDS: dict[FieldName, RuleField] = {
         label="Customer's extra checks not passed in the last 24 hours",
         unit="count",
         describe=lambda value: f"{_plural(value, 'extra check')} not passed in 24 hours",
+        event_types=PAYMENTS_ONLY,
+    ),
+    FieldName.FRAUD_DEVICE: RuleField(
+        label="Device marked as used for fraud",
+        unit="yes_no",
+        describe=lambda value: (
+            "device marked as used for fraud" if value else "device not marked as used for fraud"
+        ),
+        event_types=PAYMENTS_ONLY,
+    ),
+    FieldName.OTHERS_WITH_FRAUD_ON_DEVICE_30D: RuleField(
+        label="Other customers with fraud on this device in the last 30 days",
+        unit="count",
+        describe=lambda value: (
+            f"fraud against {_plural(value, 'other customer')} from this device in 30 days"
+        ),
         event_types=PAYMENTS_ONLY,
     ),
 }

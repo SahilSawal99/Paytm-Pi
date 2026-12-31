@@ -283,6 +283,8 @@ async def test_sql_and_live_engine_agree(
             "times_largest_payment_90d": rng.choice([0, 1.9, 2, 2.0, 10**7]),
             "earlier_payments_90d": rng.randint(0, 6),
             "checks_not_passed_24h": rng.randint(0, 4),
+            "fraud_device": rng.randint(0, 1),
+            "others_with_fraud_on_device_30d": rng.randint(0, 3),
         }
     await session.flush()
 

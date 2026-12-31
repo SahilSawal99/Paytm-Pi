@@ -13,6 +13,7 @@ from app.api import (
     auth,
     cases,
     decisions,
+    devices,
     health,
     overview,
     results,
@@ -23,7 +24,7 @@ from app.api import (
 from app.api.dependencies import check_origin
 from app.core.config import Settings, get_settings
 from app.core.database import create_engine
-from app.core.logging import hide_account_ids_in_request_log
+from app.core.logging import hide_ids_in_request_log
 from app.core.rate_limit import RateLimiter
 from app.core.redis import create_redis
 from app.rules.counters import Counters
@@ -41,7 +42,7 @@ async def explain_invalid_input(request: Request, error: RequestValidationError)
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
-    hide_account_ids_in_request_log()
+    hide_ids_in_request_log()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -67,7 +68,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # Everything the dashboard calls. It signs in with a cookie, so writes check the origin.
     dashboard = APIRouter(prefix="/api", dependencies=[Depends(check_origin)])
-    pages = (auth, overview, transactions, cases, alerts, accounts, rules, results, audit_log)
+    pages = (
+        *(auth, overview, transactions, cases, alerts, accounts, devices, rules, results),
+        audit_log,
+    )
     for page in pages:
         dashboard.include_router(page.router)
     for setting in (staff, api_keys):

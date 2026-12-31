@@ -3,7 +3,7 @@ from app.models.alerts import Alert
 from app.models.audit import AuditLog
 from app.models.base import Base
 from app.models.decisions import Case, CaseNote, Decision, ExtraCheck, PaymentReview
-from app.models.events import Customer, CustomerDevice, Device, Event
+from app.models.events import Customer, CustomerDevice, Device, DeviceReview, Event
 from app.models.rules import Rule, RuleVersion
 from app.models.staff import ApiKey, StaffSession, User
 
@@ -19,6 +19,7 @@ __all__ = [
     "CustomerDevice",
     "Decision",
     "Device",
+    "DeviceReview",
     "Event",
     "ExtraCheck",
     "PaymentReview",

@@ -51,6 +51,11 @@ class AccountVerdict(StrEnum):
     CLEARED = "cleared"
 
 
+class DeviceVerdict(StrEnum):
+    FRAUD = "fraud"
+    CLEARED = "cleared"
+
+
 class PaymentVerdict(StrEnum):
     FRAUD = "fraud"
     GENUINE = "genuine"

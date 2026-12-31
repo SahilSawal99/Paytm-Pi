@@ -7,6 +7,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     String,
+    Text,
     UniqueConstraint,
     text,
 )
@@ -14,7 +15,7 @@ from sqlalchemy.dialects.postgresql import INET
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, CreatedAt, UuidPk, one_of
-from app.models.enums import EventType
+from app.models.enums import DeviceVerdict, EventType
 
 
 class Customer(Base):
@@ -45,6 +46,26 @@ class CustomerDevice(Base):
     device_id: Mapped[UUID] = mapped_column(ForeignKey("devices.id"), primary_key=True, index=True)
     first_seen_at: Mapped[CreatedAt]
     last_seen_at: Mapped[CreatedAt]
+
+
+class DeviceReview(Base):
+    """A staff verdict on a device. The latest one counts, until it expires."""
+
+    __tablename__ = "device_reviews"
+    __table_args__ = (
+        CheckConstraint(one_of("verdict", DeviceVerdict), name="verdict"),
+        # A device that was cleared can be stolen later, so clearing always runs out.
+        CheckConstraint("(verdict = 'cleared') = (expires_at IS NOT NULL)", name="expiry"),
+        Index(None, "device_id", "created_at"),
+    )
+
+    id: Mapped[UuidPk]
+    device_id: Mapped[UUID] = mapped_column(ForeignKey("devices.id"))
+    verdict: Mapped[str] = mapped_column(String(20))
+    note: Mapped[str] = mapped_column(Text)
+    reviewed_by: Mapped[UUID] = mapped_column(ForeignKey("users.id"))
+    expires_at: Mapped[datetime | None]
+    created_at: Mapped[CreatedAt]
 
 
 class Event(Base):

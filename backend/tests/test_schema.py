@@ -16,6 +16,7 @@ from app.models import (
     Customer,
     Decision,
     Device,
+    DeviceReview,
     Event,
     ExtraCheck,
     PaymentReview,
@@ -200,6 +201,34 @@ async def test_invalid_account_review_is_rejected(
 
 
 @pytest.mark.parametrize(
+    ("verdict", "expires", "constraint"),
+    [
+        ("cleared", False, "ck_device_reviews_expiry"),
+        ("fraud", True, "ck_device_reviews_expiry"),
+        ("mule", False, "ck_device_reviews_verdict"),
+    ],
+)
+async def test_invalid_device_review_is_rejected(
+    session: AsyncSession, verdict: str, expires: bool, constraint: str
+) -> None:
+    user = User(email="reviewer@example.com", password_hash="x", role="analyst")  # noqa: S106
+    device = Device(external_ref="dev_reviewed")
+    session.add_all([user, device])
+    await session.flush()
+    session.add(
+        DeviceReview(
+            device_id=device.id,
+            verdict=verdict,
+            note="n",
+            reviewed_by=user.id,
+            expires_at=datetime.now(UTC) if expires else None,
+        )
+    )
+    with pytest.raises(IntegrityError, match=constraint):
+        await session.flush()
+
+
+@pytest.mark.parametrize(
     ("changes", "constraint"),
     [
         ({"verdict": "maybe"}, "ck_payment_reviews_verdict"),
@@ -218,7 +247,8 @@ async def test_invalid_payment_review_is_rejected(
     session.add(user)
     await session.flush()
     values = {"verdict": "fraud", "source": "staff", "note": "n", "reviewed_by": user.id} | changes
-    session.add(PaymentReview(decision_id=decision.id, **values))
+    device_id = await session.scalar(select(Event.device_id).where(Event.id == decision.event_id))
+    session.add(PaymentReview(decision_id=decision.id, device_id=device_id, **values))
     with pytest.raises(IntegrityError, match=constraint):
         await session.flush()
 

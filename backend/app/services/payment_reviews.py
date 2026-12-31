@@ -1,7 +1,9 @@
 """Whether payments turned out to be fraud. This measures decisions and changes none of them:
-no case is closed and no account is marked. Only one thing is different for later payments: fraud
-doesn't count as usual for the customer. See usual_payments.py."""
+no case is closed, and no account or device is marked. Two things are different for later payments:
+fraud doesn't count as usual for the customer, and other customers on the same device get an extra
+check. See usual_payments.py and devices.py."""
 
+from typing import Any
 from uuid import UUID
 
 from fastapi import Request
@@ -51,7 +53,7 @@ async def report_payment(
     )
     if last is not None and last.verdict == verdict:
         return last
-    review = PaymentReview(decision_id=decision_id, verdict=verdict, source=ReviewSource.CLIENT)
+    review = _review(decision_id, verdict, ReviewSource.CLIENT)
     session.add(review)
     await session.commit()
     return review
@@ -72,15 +74,7 @@ async def review_payment(
     if payment.case and payment.case.status == CaseStatus.OPEN:
         raise OpenCaseError
 
-    session.add(
-        PaymentReview(
-            decision_id=decision_id,
-            verdict=verdict,
-            source=ReviewSource.STAFF,
-            note=note,
-            reviewed_by=user.id,
-        )
-    )
+    session.add(_review(decision_id, verdict, ReviewSource.STAFF, note=note, reviewed_by=user.id))
     audit.record(
         session,
         request,
@@ -100,13 +94,20 @@ async def review_payment(
 
 def record_case_verdict(session: AsyncSession, case: Case) -> None:
     """Rejecting a case says the payment was fraud, and approving it says it was genuine."""
-    session.add(
-        PaymentReview(
-            decision_id=case.decision_id,
-            verdict=PaymentVerdict.FRAUD
-            if case.status == CaseStatus.REJECTED
-            else PaymentVerdict.GENUINE,
-            source=ReviewSource.CASE,
-            reviewed_by=case.resolved_by,
-        )
+    rejected = case.status == CaseStatus.REJECTED
+    verdict = PaymentVerdict.FRAUD if rejected else PaymentVerdict.GENUINE
+    session.add(_review(case.decision_id, verdict, ReviewSource.CASE, reviewed_by=case.resolved_by))
+
+
+def _review(
+    decision_id: UUID, verdict: PaymentVerdict, source: ReviewSource, **by_staff: Any
+) -> PaymentReview:
+    device_id = (
+        select(Event.device_id)
+        .join(Decision, Decision.event_id == Event.id)
+        .where(Decision.id == decision_id)
+        .scalar_subquery()
+    )
+    return PaymentReview(
+        decision_id=decision_id, device_id=device_id, verdict=verdict, source=source, **by_staff
     )

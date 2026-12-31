@@ -225,7 +225,7 @@ async def test_no_payments_means_no_figures(client: AsyncClient, analyst: AsyncC
     assert found["fraud_stopped"] == found["genuine"] == found["stopped_by_customer"] == total()
     assert found["half_decided_in_ms"] is None
     assert found["almost_all_decided_in_ms"] is None
-    assert len(found["rules"]) == 9
+    assert len(found["rules"]) == 11
 
 
 async def test_decision_times_leave_out_other_events(
