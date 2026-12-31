@@ -292,9 +292,12 @@ async def test_cases_that_wait_too_long(world: World) -> None:
 
     alert = await cases_waiting(world.session, NOW + MINUTE, 4)
     assert alert
-    assert alert.message == ("1 case has been open for more than 4 hours. It has waited 4 hours.")
+    assert alert.message == (
+        "1 case has been open for more than 4 hours. Nobody has taken it. It has waited 4 hours."
+    )
     assert alert.details == {
         "cases": 1,
+        "not_taken": 1,
         "hours": 4,
         "oldest_at": (NOW - 4 * HOUR).isoformat(),
     }
@@ -304,8 +307,43 @@ async def test_cases_that_wait_too_long(world: World) -> None:
     alert = await cases_waiting(world.session, NOW + 4 * HOUR + MINUTE, 1)
     assert alert
     assert alert.message == (
-        "2 cases have been open for more than 1 hour. The oldest has waited 2 days."
+        "2 cases have been open for more than 1 hour. Nobody has taken any of them. The oldest has"
+        " waited 2 days."
     )
+
+
+@pytest.mark.parametrize(
+    ("taken", "forgotten", "text"),
+    [
+        (1, 0, "1 case has been open for more than 4 hours. Someone has taken it. It has"),
+        (0, 1, "1 case has been open for more than 4 hours. Nobody has taken it. It has"),
+        (2, 0, "2 cases have been open for more than 4 hours. Each of them has been taken. The"),
+        (2, 1, "3 cases have been open for more than 4 hours. Nobody has taken 1 of them. The"),
+        (0, 2, "2 cases have been open for more than 4 hours. Nobody has taken any of them. The"),
+    ],
+)
+async def test_waiting_cases_say_how_many_nobody_has_taken(
+    world: World, taken: int, forgotten: int, text: str
+) -> None:
+    has = {"taken_by": world.staff.id, "taken_until": NOW + MINUTE}
+    for _ in range(taken):
+        await world.case(NOW - 5 * HOUR, **has)
+    for _ in range(forgotten):
+        await world.case(NOW - 5 * HOUR, **{**has, "taken_until": NOW})
+    # Not waiting for long, so it isn't counted at all.
+    await world.case(NOW - HOUR)
+
+    alert = await cases_waiting(world.session, NOW, 4)
+    assert alert and alert.message.startswith(text)
+    assert alert.details["not_taken"] == forgotten
+    assert world.staff.email not in alert.message
+
+
+async def test_cases_of_someone_disabled_count_as_not_taken(world: World) -> None:
+    await world.case(NOW - 5 * HOUR, taken_by=world.staff.id, taken_until=NOW + HOUR)
+    world.staff.is_active = False
+    alert = await cases_waiting(world.session, NOW, 4)
+    assert alert and "Nobody has taken it." in alert.message
 
 
 # Sending needs saved rows, so these have a database of their own.

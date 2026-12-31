@@ -4,7 +4,7 @@ Someone who takes a case keeps it for a few hours, and each note they add restar
 then, others have to take it over before they can decide. A case nobody has can be decided at once.
 """
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, Literal
 from uuid import UUID
 
@@ -48,12 +48,14 @@ class CaseNotYoursError(Exception):
 Holder = aliased(User)
 
 
-def is_holder() -> ColumnElement[bool]:
+def is_holder(now: datetime | None = None) -> ColumnElement[bool]:
     """Whether Holder has the case now. Nothing has to change when their time runs out, or when
     their account is disabled.
     """
     return and_(
-        Holder.id == Case.taken_by, Holder.is_active.is_(True), Case.taken_until > func.now()
+        Holder.id == Case.taken_by,
+        Holder.is_active.is_(True),
+        Case.taken_until > (now or func.now()),
     )
 
 

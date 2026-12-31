@@ -29,7 +29,7 @@ test("staff see each alert, whether Slack got it, and what it is about", async (
   );
   await expect(slackStatus(killSwitch, "Sent")).toBeVisible();
 
-  await expect(waiting).toContainText("3 cases have been open");
+  await expect(waiting).toContainText("Nobody has taken 2 of them.");
   await expect(slackStatus(waiting, "Waiting to be sent")).toBeVisible();
 
   await expect(many).toContainText(

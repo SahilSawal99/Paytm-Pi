@@ -85,9 +85,10 @@ Now open <http://localhost:3000>. After a restart of your computer, run
    payments, all of them genuine.
 4. Under "What happened to fraud", choose **Allowed** or **Passed the extra check** to see fraud
    that got through.
-5. Open **Cases**, choose a held payment, compare it with what is usual for the customer, add a
-   note, then approve or reject it. If "Several extra checks not passed" is among the reasons, there
-   is a link to those checks.
+5. Open **Cases**, choose a held payment and take the case, so that colleagues see you are working
+   on it. Compare the payment with what is usual for the customer, add a note, then approve or
+   reject it. If "Several extra checks not passed" is among the reasons, there is a link to those
+   checks.
 6. Open **Accounts** and choose "Payments stopped" to find the customer with the stolen phone.
    Open the account to see their stop, and allow payments again.
 7. To see alerts, run `cd backend && uv run python -m app.alerts` in a fourth terminal and open
@@ -115,7 +116,7 @@ rule has checked the past payments, so tests of a rule leave them out.
 | --- | --- |
 | Overview | Total events, approval rate, blocked amount, open cases |
 | Transactions | Every event, its decision and the reasons. Mark a payment as fraud or genuine |
-| Cases | Held and blocked payments to approve or reject, with notes and what is usual for the customer |
+| Cases | Held and blocked payments to approve or reject, with who is working on each, notes and what is usual for the customer |
 | Alerts | What needed someone's attention, and whether Slack got it |
 | Accounts | Money in and out of each account, who it came from and went to, mule reviews, and stopping a customer's payments |
 | Rules | Admins create, edit and turn rules on or off. Analysts can read them |
@@ -353,7 +354,7 @@ uv run python -m app.alerts
 | --- | --- | --- |
 | Many payments stopped | In 15 minutes, 10 or more customers had a payment held or blocked, and that share is at least 3 times the usual share of the last 7 days | At most once an hour |
 | Kill switch used | A customer or staff stopped a customer's payments | At most once a minute, for all of them together |
-| Cases waiting | A case has been open for more than 4 hours. Change it with `ALERT_CASE_HOURS` in `.env` | At most every 4 hours |
+| Cases waiting | A case has been open for more than 4 hours, even if someone has taken it. It says how many nobody has taken. Change the hours with `ALERT_CASE_HOURS` in `.env` | At most every 4 hours |
 
 Each alert is on the **Alerts** page. To get them in a Slack channel too, make an address for the
 channel. Slack's free plan is enough. If a button has another name by now, look at
@@ -437,6 +438,11 @@ version of RiskShield is brought up to date.
   Approving a case later doesn't change it. Payments blocked by a customer's own stop count here
   as blocked.
 - Approving or rejecting a case is recorded here. Nothing is sent to the payment system.
+- Only the person who has taken a case can approve or reject it. Colleagues can read it, add notes,
+  or take it over, which the audit log shows. A case nobody has taken can be decided at once.
+- A case is free again when the person who has it gives it back, when their account is disabled, or
+  after 2 hours without a note from them. Change the hours with `CASE_TAKE_HOURS` in `.env`, then
+  restart the API.
 - Five wrong passwords in a row lock an email for up to 15 minutes.
 - Changing your password signs you out on your other devices. A new one needs at least 12
   characters. A wrong current password counts as a wrong sign-in.

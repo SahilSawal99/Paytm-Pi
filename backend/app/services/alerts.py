@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Alert, Case, Customer, Decision, Event, PaymentStop
 from app.models.enums import AlertKind, CaseStatus, EventType
+from app.services.cases import is_holder
 from app.services.verdicts import STOPPED
 
 TITLES = {
@@ -144,9 +145,10 @@ async def kill_switch_used(session: AsyncSession, now: datetime) -> Alert | None
 
 
 async def cases_waiting(session: AsyncSession, now: datetime, hours: int) -> Alert | None:
-    waiting, oldest = (
+    free = func.count().filter(~exists().where(is_holder(now)))
+    waiting, not_taken, oldest = (
         await session.execute(
-            select(func.count(), func.min(Case.created_at)).where(
+            select(func.count(), free, func.min(Case.created_at)).where(
                 Case.status == CaseStatus.OPEN, Case.created_at < now - timedelta(hours=hours)
             )
         )
@@ -155,13 +157,24 @@ async def cases_waiting(session: AsyncSession, now: datetime, hours: int) -> Ale
         return None
     message = f"{_count(waiting, 'case')} {'has' if waiting == 1 else 'have'} been open for more"
     message += f" than {_count(hours, 'hour')}."
+    if waiting == 1:
+        message += f" {'Nobody' if not_taken else 'Someone'} has taken it."
+    elif not_taken:
+        message += f" Nobody has taken {'any' if not_taken == waiting else not_taken} of them."
+    else:
+        message += " Each of them has been taken."
     message += f" {'It' if waiting == 1 else 'The oldest'} has waited {_duration(now - oldest)}."
     return _save(
         session,
         now,
         AlertKind.CASES_WAITING,
         message,
-        {"cases": waiting, "hours": hours, "oldest_at": oldest.isoformat()},
+        {
+            "cases": waiting,
+            "not_taken": not_taken,
+            "hours": hours,
+            "oldest_at": oldest.isoformat(),
+        },
     )
 
 

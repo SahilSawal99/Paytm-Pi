@@ -83,8 +83,9 @@ async def add_alerts(session: AsyncSession) -> None:
             ),
             Alert(
                 kind="cases_waiting",
-                message="3 cases have been open for more than 4 hours.",
-                details={"cases": 3},
+                message="3 cases have been open for more than 4 hours. Nobody has taken 2 of them."
+                " The oldest has waited 6 hours.",
+                details={"cases": 3, "not_taken": 2},
                 created_at=now - timedelta(minutes=5),
             ),
         ]

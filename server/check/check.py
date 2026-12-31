@@ -26,6 +26,7 @@ import sys
 import tempfile
 import time
 from collections import Counter
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -83,6 +84,7 @@ class Server:
         settings |= {
             "DOMAIN": DOMAIN,
             "ACME_SERVER": "https://pebble:14000/dir",
+            "CASE_TAKE_HOURS": "3",
             "CHECK_FOLDER": str(self.folder),
             "SLACK_WEBHOOK_URL": f"https://hooks.slack.com{webhook}",
             "WEBHOOK_PATH": webhook,
@@ -330,16 +332,27 @@ async def check_alerts(client: httpx.AsyncClient, server: Server, report: Report
     arrived = [text for text in messages() if text.startswith("*Test message:*")]
     report("a test message reaches Slack", "Sent." in told and len(arrived) == 1, told)
 
+    me = (await client.get("/api/auth/me")).json()["email"]
+    waiting = (await client.get("/api/cases?taken=nobody")).json()["items"][:2]
+    taken = (await client.post(f"/api/cases/{waiting[0]['id']}/take", json={})).json()
+    left = datetime.fromisoformat(taken["taken_until"]) - datetime.now(UTC)
+    works = taken["taken_by"] == me and timedelta(hours=2.9) < left <= timedelta(hours=3)
+    report("a case can be taken, for as long as the settings say", works, taken)
+    ids = ", ".join(f"'{case['id']}'" for case in waiting)
+    server.sql(f"UPDATE cases SET created_at = now() - interval '5 hours' WHERE id IN ({ids})")  # noqa: S608
+
     # It looks when it starts, and then every minute.
     server.compose("restart", "alerts")
     found: dict[str, Any] = {}
+    alerts: dict[str, Any] = {}
     for _ in range(60):
         await asyncio.sleep(0.5)
-        found = (await client.get("/api/alerts?kind=kill_switch")).json()
-        if found["items"] and found["items"][0]["slack"] == "sent":
+        found = (await client.get("/api/alerts")).json()
+        alerts = {item["kind"]: item for item in found["items"] if item["slack"] == "sent"}
+        if {"kill_switch", "cases_waiting"} <= alerts.keys():
             break
-    [alert, *_] = found["items"] or [None]
-    works = found["running"] and alert and alert["slack"] == "sent"
+    alert = alerts.get("kill_switch")
+    works = found["running"] and alert
     report("a used kill switch is noticed, and sent to Slack", works, found)
     sent = [text for text in messages() if text.startswith("*Kill switch used:*")]
     link = f"<https://{DOMAIN}/alerts|"
@@ -348,6 +361,11 @@ async def check_alerts(client: httpx.AsyncClient, server: Server, report: Report
     accounts = [account["account_id"] for account in alert["accounts"]] if alert else []
     hidden = accounts and not any(account in text for account in accounts for text in messages())
     report("Slack isn't told whose payments were stopped", hidden, accounts)
+    sent = [text for text in messages() if text.startswith("*Cases waiting:*")]
+    text = "2 cases have been open for more than 4 hours. Nobody has taken 1 of them."
+    works = len(sent) == 1 and text in sent[0]
+    report("Slack is told how many waiting cases nobody has taken", works, sent)
+    report("Slack isn't told who has the others", not any(me in text for text in messages()))
 
 
 async def flood(

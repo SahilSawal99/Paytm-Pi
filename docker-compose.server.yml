@@ -71,6 +71,7 @@ services:
       ALLOWED_ORIGINS: '["https://${DOMAIN}"]'
       COOKIE_SECURE: "true"
       DECISIONS_PER_SECOND: ${DECISIONS_PER_SECOND:-100}
+      CASE_TAKE_HOURS: ${CASE_TAKE_HOURS:-2}
       # Believe the visitor's address that the proxy passes on. Nothing else can reach the API.
       FORWARDED_ALLOW_IPS: "*"
     networks: [front, data]
