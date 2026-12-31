@@ -545,14 +545,21 @@ async def check_floods(client: httpx.AsyncClient, server: Server, report: Report
     found = await flood(client, 90, "/v1/decisions", key, decision("cust_burst"))
     report("90 decisions at once are all answered", found == {200: 90}, found)
 
-    started = time.monotonic()
-    flooding = asyncio.create_task(
-        flood(client, 1500, "/v1/decisions", {"X-API-Key": "wrong"}, decision("c"))
-    )
-    stops, checks = await urgent_requests_until(flooding, key)
-    found = await flooding
-    # 200 at once and 200 a second, with a little room for timing.
-    most = 200 * (time.monotonic() - started + 1) * 1.1
+    for _ in range(3):
+        started = time.monotonic()
+        flooding = asyncio.create_task(
+            flood(client, 1500, "/v1/decisions", {"X-API-Key": "wrong"}, decision("c"))
+        )
+        stops, checks = await urgent_requests_until(flooding, key)
+        found = await flooding
+        seconds = time.monotonic() - started
+        print(f"        1,500 requests with a wrong key took {seconds:.1f} seconds.")
+        # 200 at once and 200 a second. A busy computer may send too slowly to get over that.
+        if 1500 > 200 * (seconds + 1):
+            break
+        await asyncio.sleep(2)
+    # With a little room for timing.
+    most = 200 * (seconds + 1) * 1.1
     expected = found.keys() == {401, 429} and found[401] <= most
     report("a flood with a wrong key is held to the limit", expected, (found, most))
     works = stops.keys() == {200} and stops[200] >= 10

@@ -19,7 +19,7 @@ import anthropic
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
-from app.core.config import SummarySettings, get_settings
+from app.core.config import Settings, SummarySettings, get_settings
 from app.core.database import create_engine
 from app.core.logging import log
 from app.models.enums import SummaryProblem
@@ -284,8 +284,7 @@ async def start_writing(
         writing[claimed.id] = asyncio.create_task(write_one(claimed))
 
 
-async def run() -> None:
-    settings = SummarySettings()
+async def run(database: Settings, settings: SummarySettings) -> None:
     has_key = bool(settings.claude_api_key.get_secret_value())
     log(
         f"Writing summaries with {settings.claude_model} when staff ask for them, with at most"
@@ -293,7 +292,7 @@ async def run() -> None:
         if has_key
         else "CLAUDE_API_KEY is empty, so staff can't ask for summaries"
     )
-    engine = create_engine(get_settings().database_url, PROGRAM_WITH_KEY if has_key else PROGRAM)
+    engine = create_engine(database.database_url, PROGRAM_WITH_KEY if has_key else PROGRAM)
     writing: dict[UUID, asyncio.Task[None]] = {}
     problem = ""
     try:
@@ -360,7 +359,7 @@ def main() -> None:
                 sys.exit("Nothing is writing summaries.")
             print("Running.")
         else:
-            asyncio.run(run())
+            asyncio.run(run(get_settings(), SummarySettings()))
     except ValidationError as error:
         sys.exit(f"Please check .env. {error}")
     except KeyboardInterrupt:

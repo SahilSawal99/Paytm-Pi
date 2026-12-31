@@ -1221,7 +1221,7 @@ async def test_the_program_writes_within_seconds(
     monkeypatch.setattr(program, "get_settings", lambda: own_settings)
     monkeypatch.setattr(program, "LOOK_EVERY_SECONDS", 0.05)
     assert await program.check() is False
-    task = asyncio.create_task(program.run())
+    task = asyncio.create_task(program.run(own_settings, SummarySettings()))
 
     async def ready() -> bool:
         return bool((await look(staff, case_id))["can_ask"])
@@ -1264,7 +1264,7 @@ async def test_without_a_key_nothing_is_sent(
     monkeypatch.setattr(program, "get_settings", lambda: own_settings)
     monkeypatch.setattr(program, "LOOK_EVERY_SECONDS", 0.01)
     monkeypatch.setattr(program, "new_claude", None)
-    task = asyncio.create_task(program.run())
+    task = asyncio.create_task(program.run(own_settings, SummarySettings()))
     # It counts as running, so nobody has to wonder whether it broke.
     await until(program.check)
     assert (await look(staff, case_id))["can_ask"] is False
@@ -1287,11 +1287,10 @@ async def test_the_program_goes_on_after_problems(
 
     empty = settings.model_copy(update={"postgres_db": "postgres"})
     monkeypatch.setenv("CLAUDE_API_KEY", KEY)
-    monkeypatch.setattr(program, "get_settings", lambda: empty)
     monkeypatch.setattr(program, "start_writing", count)
     monkeypatch.setattr(program, "PAUSE_SECONDS", 0)
     monkeypatch.setattr(program, "LOOK_EVERY_SECONDS", 0)
-    task = asyncio.create_task(program.run())
+    task = asyncio.create_task(program.run(empty, SummarySettings()))
 
     async def recovered() -> bool:
         return looked > 5

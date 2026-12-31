@@ -23,6 +23,7 @@ import { CASE_STATUSES } from "@/lib/labels";
 import type { CaseDetail } from "@/lib/types";
 import { useApi } from "@/lib/use-api";
 
+import { AiSummary, useAiSummary } from "./ai-summary";
 import { CaseHolder } from "./case-holder";
 import { CaseNotes } from "./case-notes";
 import { CustomerCases } from "./customer-cases";
@@ -36,6 +37,7 @@ export function CaseView({ id, me }: { id: string; me: string | undefined }) {
   const query = useApi<CaseDetail>(`/cases/${encodeURIComponent(id)}`, {
     live: true,
   });
+  const summary = useAiSummary(id);
   const item = query.data;
   const theirs = Boolean(item?.taken_by) && item?.taken_by !== me;
   // A blocked payment is over, so its case only says whether it was fraud.
@@ -150,6 +152,7 @@ export function CaseView({ id, me }: { id: string; me: string | undefined }) {
                 </AlertDescription>
               </Alert>
             )}
+            <AiSummary query={summary} openCases={data.open_cases} />
             <CustomerCases item={data} me={me} noticeId={HOLDER_NOTICE} />
             <TransactionDetails transaction={data.transaction} />
             <CaseNotes caseId={data.id} notes={data.notes} />

@@ -20,6 +20,8 @@ export default defineConfig({
       reuseExistingServer: false,
       env: {
         E2E_PORT: new URL(E2E_API_URL).port,
+        // For the pretend Claude.
+        PYTHONPATH: "../simulator",
         ALLOWED_ORIGINS: JSON.stringify([FRONTEND_URL]),
         SEED_ADMIN_EMAIL: E2E_USERS.admin.email,
         SEED_ADMIN_PASSWORD: E2E_USERS.admin.password,

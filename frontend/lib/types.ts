@@ -344,6 +344,44 @@ export type RuleField = {
 
 export type RuleFields = { fields: RuleField[]; operators: Operator[] };
 
+export type SummaryProblem =
+  | "nothing_open"
+  | "private_data"
+  | "limit_reached"
+  | "key_refused"
+  | "request_refused"
+  | "unreachable"
+  | "declined"
+  | "check_failed"
+  | "too_late";
+
+/** What Claude wrote about a customer's open cases. */
+export type AiSummary = {
+  id: string;
+  requested_by: string;
+  written_at: string;
+  what_happened: string;
+  unusual: string;
+  check_first: string;
+  /** Who "payee A" and "device A" are. Claude doesn't know. */
+  names: Record<string, string>;
+  /** How many payments it is about, and how many were open then. */
+  payments: number;
+  open_payments: number;
+  /** Other cases are open now. */
+  out_of_date: boolean;
+};
+
+export type AiSummaryState = {
+  can_ask: boolean;
+  /** Someone has asked, and it is being written. */
+  waiting: boolean;
+  /** Why nothing came of the last time someone asked. */
+  problem: SummaryProblem | null;
+  /** The latest one, also while a new one is being written. */
+  summary: AiSummary | null;
+};
+
 export type AlertKind = "many_stopped" | "kill_switch" | "cases_waiting";
 export type SlackStatus = "sent" | "waiting" | "not_sent";
 

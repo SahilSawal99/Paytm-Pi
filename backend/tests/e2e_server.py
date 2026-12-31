@@ -3,16 +3,20 @@
 import asyncio
 import os
 from datetime import UTC, datetime, timedelta
+from threading import Thread
 from uuid import UUID
 
+import pretend_claude
 import uvicorn
 from fastapi import FastAPI
+from pydantic import SecretStr
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from alembic import command
+from app import summaries
 from app.__main__ import KEEP_ALIVE_SECONDS
-from app.core.config import SeedSettings, Settings
+from app.core.config import SeedSettings, Settings, SummarySettings
 from app.core.database import create_engine
 from app.core.migrations import alembic_config
 from app.core.security import hash_password
@@ -142,6 +146,21 @@ def let_tests_pass_the_time(app: FastAPI) -> None:
             )
 
 
+def write_summaries(settings: Settings) -> None:
+    """As beside the real API, but with the pretend Claude, so these tests never cost anything."""
+    # Slow enough for the tests to see that it is being written.
+    claude = pretend_claude.server_for(0, seconds=1)
+    Thread(target=claude.serve_forever, daemon=True).start()
+    # All of it is given here, because .env may have a real key.
+    pretend = SummarySettings(
+        claude_api_key=SecretStr("pretend"),
+        claude_model="pretend",
+        claude_requests_per_day=1_000,
+        claude_url=f"http://127.0.0.1:{claude.server_port}",
+    )
+    Thread(target=asyncio.run, args=[summaries.run(settings, pretend)], daemon=True).start()
+
+
 def main() -> None:
     base = Settings()
     settings = base.model_copy(
@@ -155,6 +174,7 @@ def main() -> None:
     asyncio.run(seed(settings))
     app = create_app(settings)
     let_tests_pass_the_time(app)
+    write_summaries(settings)
     uvicorn.run(
         app,
         port=int(os.environ["E2E_PORT"]),

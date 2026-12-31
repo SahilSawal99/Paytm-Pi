@@ -119,6 +119,11 @@ export function describeEntry({
       };
     case "case.note_added":
       return { text: "Added a note to a case", ...caseLink };
+    case "case.summary_requested":
+      return {
+        text: `Asked for an AI summary about ${details.customer_id}`,
+        ...caseLink,
+      };
     case "account.marked_mule":
       return {
         text: `Marked account ${details.account_id} as a mule`,
