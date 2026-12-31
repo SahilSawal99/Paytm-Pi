@@ -6,6 +6,11 @@ const rupees = new Intl.NumberFormat("en-IN", {
   trailingZeroDisplay: "stripIfInteger",
 });
 const number = new Intl.NumberFormat("en-IN");
+const change = new Intl.NumberFormat("en-IN", { signDisplay: "exceptZero" });
+const rupeeChange = new Intl.NumberFormat("en-IN", {
+  ...rupees.resolvedOptions(),
+  signDisplay: "exceptZero",
+});
 const percent = new Intl.NumberFormat("en-IN", {
   style: "percent",
   maximumFractionDigits: 1,
@@ -18,6 +23,10 @@ const time = new Intl.DateTimeFormat("en-IN", { timeStyle: "short" });
 
 export const formatPaise = (paise: number) => rupees.format(paise / 100);
 export const formatNumber = (value: number) => number.format(value);
+/** "+47" or "-3". */
+export const formatChange = (value: number) => change.format(value);
+export const formatPaiseChange = (paise: number) =>
+  rupeeChange.format(paise / 100);
 export const formatPercent = (ratio: number) => percent.format(ratio);
 
 /** "27%", or a dash without a whole. Says 0% or 100% only when it's exactly that. */

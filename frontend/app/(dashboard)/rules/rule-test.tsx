@@ -1,7 +1,7 @@
 "use client";
 
-import { ArrowRight, FlaskConical } from "lucide-react";
-import { useState } from "react";
+import { ArrowRight, FlaskConical, ListOrdered } from "lucide-react";
+import { useRef, useState } from "react";
 
 import { OutcomeBadge } from "@/components/badges";
 import { DateTime } from "@/components/date-time";
@@ -26,6 +26,7 @@ import {
 } from "@/components/ui/table";
 import { api } from "@/lib/api";
 import {
+  formatChange,
   formatCount,
   formatNumber,
   formatPaise,
@@ -35,56 +36,157 @@ import { TIME_RANGES } from "@/lib/labels";
 import type {
   Outcome,
   PaymentTotal,
+  RuleField,
+  RuleLimitsResult,
   RuleLogic,
   RuleTestResult,
 } from "@/lib/types";
 
+import {
+  type Comparison,
+  describeCondition,
+  hasLimit,
+  LimitComparison,
+  OTHER_LIMITS,
+} from "./rule-limits";
+import { LeftOut, NothingChecked } from "./rule-replay";
+import { type ConditionInput, parseValue, valueToInput } from "./rule-values";
+
+type FormRule = {
+  event_type: string;
+  outcome: string;
+  match: string;
+  conditions: ConditionInput[];
+};
+
+/** The last result. `of` says what was in the form, to notice changes made since. */
+type Shown =
+  | { kind: "test"; of: string; isPayment: boolean; result: RuleTestResult }
+  | ({ kind: "limits"; of: string } & Comparison);
+
 /** Replays the rule in the form, saved or not, on past events. */
 export function RuleTest({
   ruleId,
-  current,
+  form,
+  fields,
   getLogic,
+  onUseLimit,
 }: {
   ruleId?: string;
-  /** Identifies what's in the form now, to notice edits made after a test. */
-  current: string;
+  /** What's in the form now, mistakes included. */
+  form: FormRule;
+  fields: RuleField[];
   /** The form's rule, or null if it has mistakes, which the form then shows. */
   getLogic: () => Promise<RuleLogic | null>;
+  /** Puts a limit in the form. Leave out for people who can't change rules. */
+  onUseLimit?: (index: number, value: string) => void;
 }) {
   const [range, setRange] = useState("7d");
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<Shown["kind"] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [test, setTest] = useState<{
-    of: string;
-    isPayment: boolean;
-    result: RuleTestResult;
-  } | null>(null);
+  const [shown, setShown] = useState<Shown | null>(null);
+  // For comparing limits: which condition, and what's typed for the other limits.
+  const [picked, setPicked] = useState(0);
+  const [texts, setTexts] = useState<string[]>([]);
+  const latest = useRef(0);
 
-  const now = `${range} ${current}`;
+  const fieldOf = ({ field }: ConditionInput) =>
+    fields.find(({ name }) => name === field)!;
+  const choices = form.conditions.flatMap((condition, index) =>
+    hasLimit(condition) ? [{ condition, index }] : [],
+  );
 
-  async function run() {
+  /** Another limit in the form doesn't change the result of comparing them. */
+  const contents = (kind: Shown["kind"], compared?: number) =>
+    JSON.stringify([
+      kind,
+      range,
+      { ...form, conditions: undefined },
+      form.conditions.map(({ field, op, value }, index) =>
+        index === compared ? [field, op] : [field, op, value],
+      ),
+    ]);
+
+  /** Null if it didn't work, or if another request was made in the meantime. */
+  async function replay<Result>(
+    kind: Shown["kind"],
+    path: string,
+    extra?: object,
+  ): Promise<Result | null> {
+    const request = ++latest.current;
     setError(null);
     const logic = await getLogic();
     if (!logic) {
+      setBusy(null);
       setError("Correct the conditions above first.");
-      return;
+      return null;
     }
-    setBusy(true);
+    setBusy(kind);
     try {
-      const result = await api<RuleTestResult>("/rules/test", {
+      const result = await api<Result>(path, {
         method: "POST",
-        body: { ...logic, range, rule_id: ruleId ?? null },
+        body: { ...logic, range, rule_id: ruleId ?? null, ...extra },
       });
-      setTest({ of: now, isPayment: logic.event_type === "payment", result });
+      return request === latest.current ? result : null;
     } catch (problem) {
-      setTest(null);
-      setError(
-        problem instanceof Error ? problem.message : "Please try again.",
-      );
+      if (request === latest.current) {
+        setShown(null);
+        setError(
+          problem instanceof Error ? problem.message : "Please try again.",
+        );
+      }
+      return null;
     } finally {
-      setBusy(false);
+      if (request === latest.current) setBusy(null);
     }
   }
+
+  async function run() {
+    const result = await replay<RuleTestResult>("test", "/rules/test");
+    if (!result) return;
+    const isPayment = form.event_type === "payment";
+    setShown({ kind: "test", of: contents("test"), isPayment, result });
+  }
+
+  /** Without limits, the server suggests some around the rule's own. */
+  async function compare(index: number, limits?: number[]) {
+    setPicked(index);
+    const result = await replay<RuleLimitsResult>("limits", "/rules/limits", {
+      condition_index: index,
+      limits: limits ?? null,
+    });
+    if (!result) return;
+    const condition = form.conditions[index];
+    const field = fieldOf(condition);
+    const own = parseValue(condition.value, field.unit)!;
+    const others = result.limits
+      .filter(({ limit }) => limit !== own)
+      .map(({ limit }) => valueToInput(limit, field.unit));
+    setTexts(Array.from({ length: OTHER_LIMITS }, (_, i) => others[i] ?? ""));
+    setShown({
+      kind: "limits",
+      of: contents("limits", index),
+      index,
+      field,
+      op: condition.op,
+      own,
+      outcome: form.outcome,
+      isPayment: form.event_type === "payment",
+      allTime: range === "all",
+      result,
+    });
+  }
+
+  function currentLimit({ index, field, op }: Comparison) {
+    const now = form.conditions[index];
+    if (now?.field !== field.name || now.op !== op) return undefined;
+    return parseValue(now.value, field.unit);
+  }
+
+  const outdated =
+    shown !== null &&
+    shown.of !==
+      contents(shown.kind, shown.kind === "limits" ? shown.index : undefined);
 
   return (
     <Card className="max-w-3xl">
@@ -93,8 +195,9 @@ export function RuleTest({
           <h2>Test on past events</h2>
         </CardTitle>
         <CardDescription>
-          See what this rule would have done, before you save it or turn it on.
-          Testing changes nothing.
+          See what this rule would have done, before you save it or turn it on,
+          or compare other limits for one of its numbers. Testing changes
+          nothing.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-5">
@@ -105,27 +208,77 @@ export function RuleTest({
             onChange={setRange}
             options={TIME_RANGES}
           />
-          <Button variant="secondary" onClick={run} disabled={busy}>
+          <Button variant="secondary" onClick={run} disabled={busy !== null}>
             <FlaskConical aria-hidden="true" />
-            {busy ? "Testing…" : "Run test"}
+            {busy === "test" ? "Testing…" : "Run test"}
           </Button>
+          {choices.length > 0 && (
+            <Button
+              variant="secondary"
+              onClick={() =>
+                compare(
+                  (choices.find(({ index }) => index === picked) ?? choices[0])
+                    .index,
+                )
+              }
+              disabled={busy !== null}
+            >
+              <ListOrdered aria-hidden="true" />
+              {busy === "limits" ? "Comparing…" : "Compare limits"}
+            </Button>
+          )}
         </div>
         {error && (
           <Alert variant="destructive">
             <AlertDescription>{error}</AlertDescription>
           </Alert>
         )}
-        {test && (
-          <section aria-label="Test result" className="space-y-5">
-            {test.of !== now && (
+        {shown && (
+          <section
+            aria-label={
+              shown.kind === "test" ? "Test result" : "Comparison of limits"
+            }
+            className="space-y-5"
+          >
+            {outdated && (
               <Alert>
                 <AlertDescription>
-                  You&apos;ve changed something since this test. Run it again
-                  to update the result.
+                  {shown.kind === "test"
+                    ? "You've changed something since this test. Run it again to update the result."
+                    : "You've changed something since this comparison. Compare again to update it."}
                 </AlertDescription>
               </Alert>
             )}
-            <Result result={test.result} isPayment={test.isPayment} />
+            {shown.result.checked === 0 ? (
+              <NothingChecked skipped={shown.result.skipped} />
+            ) : shown.kind === "test" ? (
+              <Result result={shown.result} isPayment={shown.isPayment} />
+            ) : (
+              <LimitComparison
+                comparison={shown}
+                choices={Object.fromEntries(
+                  choices.map(({ condition, index }) => [
+                    index,
+                    describeCondition(condition, fieldOf(condition)),
+                  ]),
+                )}
+                picked={String(picked)}
+                onPick={(index) => compare(Number(index))}
+                texts={texts}
+                onTexts={setTexts}
+                onCompare={(limits) => compare(shown.index, limits)}
+                busy={busy !== null}
+                inForm={currentLimit(shown)}
+                onUse={
+                  onUseLimit &&
+                  ((limit) =>
+                    onUseLimit(
+                      shown.index,
+                      valueToInput(limit, shown.field.unit),
+                    ))
+                }
+              />
+            )}
           </section>
         )}
       </CardContent>
@@ -140,24 +293,6 @@ function Result({
   result: RuleTestResult;
   isPayment: boolean;
 }) {
-  if (result.checked === 0 && result.skipped > 0) {
-    return (
-      <p className="text-muted-foreground">
-        Every event of this type in this period is from before RiskShield
-        recorded the facts this rule uses, so there&apos;s nothing to test on
-        yet. Events left out: {formatNumber(result.skipped)}.
-      </p>
-    );
-  }
-  if (result.checked === 0) {
-    return (
-      <p className="text-muted-foreground">
-        There were no events of this type in this period, so there&apos;s
-        nothing to test on.
-      </p>
-    );
-  }
-
   return (
     <>
       <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
@@ -174,23 +309,13 @@ function Result({
         {isPayment && (
           <Figure
             label="Cases to review"
-            value={
-              result.case_change > 0
-                ? `+${formatNumber(result.case_change)}`
-                : formatNumber(result.case_change)
-            }
+            value={formatChange(result.case_change)}
             detail="compared with before"
           />
         )}
       </dl>
 
-      {result.skipped > 0 && (
-        <p className="text-sm text-muted-foreground">
-          Left out: {formatNumber(result.skipped)} older{" "}
-          {result.skipped === 1 ? "event" : "events"}, from before RiskShield
-          recorded the facts this rule uses.
-        </p>
-      )}
+      <LeftOut skipped={result.skipped} />
 
       {result.changes.length === 0 ? (
         <p className="text-muted-foreground">

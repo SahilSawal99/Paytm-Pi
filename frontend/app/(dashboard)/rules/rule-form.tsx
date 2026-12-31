@@ -23,7 +23,6 @@ import {
   NativeSelectOption,
 } from "@/components/ui/native-select";
 import { api } from "@/lib/api";
-import { paiseToInput, parseRupees } from "@/lib/format";
 import {
   EVENT_TYPES,
   OPERATORS,
@@ -40,6 +39,7 @@ import type {
 } from "@/lib/types";
 
 import { RuleTest } from "./rule-test";
+import { parseValue, UNIT_HELP, valueToInput } from "./rule-values";
 
 const MAX_CONDITIONS = 10;
 // "Allow" is what happens when no rule matches, so it isn't offered here.
@@ -48,24 +48,6 @@ const RULE_OUTCOMES = {
   hold: OUTCOMES.hold,
   block: OUTCOMES.block,
 };
-
-const UNIT_HELP: Record<Unit, { suffix: string; error: string }> = {
-  paise: { suffix: "rupees", error: "Enter an amount, such as 20000." },
-  hours: { suffix: "hours", error: "Enter a number of hours, such as 24." },
-  count: { suffix: "", error: "Enter a whole number, such as 5." },
-  percent: { suffix: "%", error: "Enter a percentage, such as 80." },
-  times: { suffix: "times", error: "Enter a number, such as 2 or 2.5." },
-  yes_no: { suffix: "", error: "Choose yes or no." },
-};
-
-function parseValue(text: string, unit: Unit): number | null {
-  if (unit === "paise") return parseRupees(text);
-  const pattern =
-    unit === "hours" || unit === "percent" || unit === "times"
-      ? /^\d{1,9}(\.\d{1,4})?$/
-      : /^\d{1,9}$/;
-  return pattern.test(text.trim()) ? Number(text) : null;
-}
 
 function createSchema(unitOf: (field: string) => Unit) {
   return z.object({
@@ -121,8 +103,7 @@ function initialValues(
       ({ field, op, value }) => ({
         field,
         op,
-        value:
-          unitOf(field) === "paise" ? paiseToInput(value) : String(value),
+        value: valueToInput(value, unitOf(field)),
       }),
     ),
   };
@@ -162,10 +143,7 @@ export function RuleForm({
   const conditions = useFieldArray({ control, name: "conditions" });
   const eventType = useWatch({ control, name: "event_type" });
   const watched = useWatch({ control, name: "conditions" });
-  const tested = useWatch({
-    control,
-    name: ["event_type", "outcome", "match", "conditions"],
-  });
+  const [outcome, match] = useWatch({ control, name: ["outcome", "match"] });
 
   const fieldsFor = (type: string) =>
     options.fields.filter((field) =>
@@ -437,10 +415,20 @@ export function RuleForm({
     </Card>
       <RuleTest
         ruleId={rule?.id}
-        current={JSON.stringify(tested)}
+        form={{ event_type: eventType, outcome, match, conditions: watched }}
+        fields={options.fields}
         // A name isn't needed to test, so only the conditions are checked.
         getLogic={async () =>
           (await trigger("conditions")) ? toLogic(getValues()) : null
+        }
+        onUseLimit={
+          canEdit
+            ? (index, value) =>
+                setValue(`conditions.${index}.value`, value, {
+                  shouldDirty: true,
+                  shouldValidate: true,
+                })
+            : undefined
         }
       />
     </div>

@@ -430,6 +430,36 @@ export type RuleLogic = {
   condition: Record<string, unknown>;
 };
 
+/** What a limit would have changed, for fraud, genuine or unjudged payments. */
+export type LimitEffect = {
+  /** Went through at the time, but would have been stopped. */
+  stopped: PaymentTotal;
+  /** The other way round. */
+  released: PaymentTotal;
+  /** Payments with an extra check, compared with those that had one. */
+  check_change: number;
+};
+
+export type LimitResult = {
+  limit: number;
+  matched: number;
+  changed: number;
+  case_change: number;
+  /** Only for payments. */
+  fraud: LimitEffect | null;
+  genuine: LimitEffect | null;
+  waiting: LimitEffect | null;
+};
+
+export type RuleLimitsResult = {
+  checked: number;
+  skipped: number;
+  /** How much fraud there was to find. */
+  fraud_payments: number;
+  /** From low to high, the rule's own among them. */
+  limits: LimitResult[];
+};
+
 export type RuleTestResult = {
   checked: number;
   /** Older events, from before the facts this rule uses were recorded. */

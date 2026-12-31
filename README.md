@@ -129,7 +129,7 @@ rule has checked the past payments, so tests of a rule leave them out.
 | Alerts | What needed someone's attention, and whether Slack got it |
 | Accounts | Money in and out of each account, who it came from and went to, mule reviews, and stopping a customer's payments |
 | Devices | Who used a device, which of their payments were fraud, and marking it as used for fraud |
-| Rules | Admins create, edit and turn rules on or off. Analysts can read them |
+| Rules | Admins create, edit and turn rules on or off. Everyone can read them, [test them](#test-a-rule-before-turning-it-on) and [compare limits](#compare-limits) |
 | Results | Fraud stopped and missed, genuine payments stopped, how each rule did, decision time |
 | Audit log | Sign-ins, rule changes, case, account and device actions, and verdicts. Admins only |
 
@@ -148,6 +148,35 @@ would have changed them.
 Each test compares one rule with the decisions made at the time. It can't show how
 customers or fraudsters would have reacted. An extra check counts as stopping a payment only if one
 took place and wasn't passed.
+
+### Compare limits
+
+To find out whether a limit is too low or too high, choose **Compare limits** instead. RiskShield
+replays the same events with up to six other limits in the place of one of the rule's numbers, and
+shows them side by side. For example, "New device, large amount" on 965 made-up payments:
+
+| At least | Fraud stopped | Genuine stopped | Cases |
+| --- | --- | --- | --- |
+| ₹5,000 | +47 (₹4,56,312) | +10 | +67 |
+| ₹10,000 | +20 (₹3,16,236) | +4 | +34 |
+| ₹15,000 | +12 (₹2,06,106) | No change | +19 |
+| ₹20,000, the current limit | No change | No change | No change |
+
+Each line is the difference from what really happened. There is no "best" limit in the table: how
+many genuine payments and cases the extra fraud is worth is for people to decide.
+
+- RiskShield fills in limits around the current one. Type others to compare those.
+- If the rule has several numbers, choose which one to compare. The others stay as they are.
+- Admins can choose **Use this limit** to put one in the form. It counts once the rule is saved.
+- For rules that ask for an extra check, the table shows how many more payments would have got one.
+  Nobody knows how a check that never took place would have ended.
+- With fewer than 10 fraud payments in the period, the page says that the differences may be chance.
+- Fraud that nobody reported counts as genuine.
+- Rules for logins, signups and promos show how many events would match, and how many decisions
+  would change.
+
+Seven limits on 250,000 payments took less than a second on a laptop. Tests and comparisons that
+take longer than 10 seconds are stopped, so that they don't slow down payment decisions for long.
 
 ## Ask for a decision yourself
 
