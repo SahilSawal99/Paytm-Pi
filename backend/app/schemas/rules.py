@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
@@ -179,6 +179,31 @@ class RuleResponse(BaseModel):
     version: int
     created_at: datetime
     updated_at: datetime
+
+
+class RuleVersionResponse(BaseModel):
+    """A rule as it was from one change to the next."""
+
+    version: int
+    created_at: datetime
+    # Their email. Empty for the rules that RiskShield started with.
+    changed_by: str | None
+    name: str
+    category: RuleCategory
+    event_type: EventType
+    # As it was saved, such as {"all": [...]}.
+    condition: dict[str, Any]
+    outcome: Outcome
+    enabled: bool
+    # An earlier version that decided in the same way, if this one went back to it.
+    same_as: int | None
+    # How long this version has been deciding. Empty if it was off.
+    on_seconds: int | None
+    matched: int
+    # Only for payments: how those that matched turned out.
+    fraud: int | None
+    genuine: int | None
+    waiting: int | None
 
 
 class RuleFieldResponse(BaseModel):

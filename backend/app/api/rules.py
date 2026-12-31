@@ -20,8 +20,10 @@ from app.schemas.rules import (
     RuleTestRequest,
     RuleTestResponse,
     RuleUpdate,
+    RuleVersionResponse,
 )
 from app.services import rules as service
+from app.services.rule_history import rule_history
 from app.services.rule_limits import compare_limits
 from app.services.rule_testing import run_rule_test
 from app.services.time_limit import TooSlowError
@@ -65,6 +67,21 @@ async def get_rule(rule_id: UUID, user: CurrentUser, session: SessionDep) -> Rul
         return await service.get_rule(session, rule_id)
     except service.RuleNotFoundError:
         _not_found()
+
+
+@router.get("/rules/{rule_id}/versions")
+async def list_rule_versions(
+    rule_id: UUID, user: CurrentUser, session: SessionDep
+) -> list[RuleVersionResponse]:
+    """All versions of a rule, newest first, and how the payments they matched turned out."""
+    try:
+        return await rule_history(session, await service.get_rule(session, rule_id))
+    except service.RuleNotFoundError:
+        _not_found()
+    except TooSlowError:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "This took too long. Please try again later."
+        ) from None
 
 
 @router.post(
