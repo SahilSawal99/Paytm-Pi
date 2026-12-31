@@ -10,7 +10,7 @@ from uuid import uuid4
 import httpx
 import pytest
 from pydantic import SecretStr, ValidationError
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from alembic import command
@@ -30,6 +30,8 @@ from app.models import (
     Device,
     Event,
     PaymentStop,
+    Rule,
+    RuleChange,
     User,
 )
 from app.rules.engine import PAYMENTS_STOPPED
@@ -38,6 +40,8 @@ from app.services.alerts import (
     cases_waiting,
     kill_switch_used,
     many_payments_stopped,
+    rule_changes_applied,
+    rule_changes_waiting,
 )
 from tests.conftest import signed_in
 from tests.databases import recreate_database
@@ -133,6 +137,39 @@ class World:
                 CaseHolder(customer_id=customer.id, taken_by=self.staff.id, taken_until=taken_until)
             )
         await self.session.flush()
+
+    async def rule(self, name: str = "") -> Rule:
+        rule = Rule(
+            name=name or f"Rule {uuid4()}",
+            category="transaction_fraud",
+            event_type="payment",
+            condition={"all": [{"field": "amount_paise", "op": "gte", "value": 1}]},
+            outcome="hold",
+        )
+        self.session.add(rule)
+        await self.session.flush()
+        return rule
+
+    async def change(self, rule: Rule, at: datetime = NOW, **values: Any) -> RuleChange:
+        """One that waits, unless the values say something else."""
+        values = {"status": "waiting", "applied_first": False} | values
+        change = RuleChange(
+            rule_id=rule.id,
+            rule_version=1,
+            snapshot={"name": "New name"},
+            reason="Secret reason",
+            asked_by=self.staff.id,
+            created_at=at,
+            **values,
+        )
+        self.session.add(change)
+        await self.session.flush()
+        return change
+
+    async def apply(self, rule: Rule, version: int, at: datetime = NOW) -> RuleChange:
+        """Without approval."""
+        applied = {"status": "unapproved", "applied_first": True, "applied_version": version}
+        return await self.change(rule, at, **applied)
 
 
 @pytest.fixture
@@ -359,6 +396,77 @@ async def test_cases_of_someone_disabled_count_as_not_taken(world: World) -> Non
 # Sending needs saved rows, so these have a database of their own.
 
 
+async def test_a_change_to_a_rule_waits_for_another_admin(world: World) -> None:
+    assert await rule_changes_waiting(world.session, NOW) is None
+    rule = await world.rule()
+    change = await world.change(rule)
+    alert = await rule_changes_waiting(world.session, NOW)
+    assert alert
+    assert (alert.kind, alert.details) == ("rule_waiting", {"change_ids": [str(change.id)]})
+    # Not who asked, nor why, nor what the rule would do.
+    assert alert.message == (
+        f"A change to the rule “{rule.name}” waits for another admin's approval."
+    )
+    # It counts only once it's approved, so the other alert has nothing to say.
+    assert await rule_changes_applied(world.session, NOW) is None
+
+
+async def test_each_change_that_waits_is_mentioned_once(world: World) -> None:
+    rules = [await world.rule() for _ in range(9)]
+    await world.change(rules[0], NOW - 7 * DAY)  # its time is up
+    ended = {"status": "withdrawn", "closed_at": NOW}
+    await world.change(rules[1], NOW - HOUR, **ended)
+    await world.change(rules[2], NOW - 7 * DAY + MINUTE)
+    for rule in rules[3:]:
+        await world.change(rule, NOW - HOUR)
+
+    alert = await rule_changes_waiting(world.session, NOW)
+    names = ", ".join(f"“{rule.name}”" for rule in rules[2:7])
+    assert alert and alert.message == (
+        f"7 changes to rules wait for another admin's approval: {names} and 2 more."
+    )
+    assert await rule_changes_waiting(world.session, NOW + MINUTE) is None
+
+    # One from before the alert, which was saved only after it.
+    late = await world.change(rules[1], NOW - MINUTE)
+    alert = await rule_changes_waiting(world.session, NOW + MINUTE)
+    assert alert and alert.details == {"change_ids": [str(late.id)]}
+
+
+async def test_a_rule_that_was_changed_without_approval(world: World) -> None:
+    rule, other = await world.rule(), await world.rule()
+    # Nobody has looked at it for a month, and nothing was looking for alerts.
+    old = await world.apply(rule, 2, NOW - 30 * DAY)
+    alert = await rule_changes_applied(world.session, NOW)
+    assert alert
+    assert (alert.kind, alert.details) == ("rule_applied", {"change_ids": [str(old.id)]})
+    assert alert.message == f"The rule “{rule.name}” was changed. Another admin has to look at it."
+    assert await rule_changes_applied(world.session, NOW) is None
+    assert await rule_changes_waiting(world.session, NOW) is None
+
+    changes = [
+        await world.apply(rule, 3),
+        await world.apply(other, 2),
+        await world.apply(rule, 4),
+    ]
+    # Five rules, which is as many as it names.
+    more = [await world.rule() for _ in range(3)]
+    changes += [await world.apply(third, 2) for third in more]
+    # Another admin has looked at this one already.
+    admin = User(email=f"{uuid4()}@example.com", password_hash="x", role="admin")  # noqa: S106
+    world.session.add(admin)
+    await world.session.flush()
+    seen: dict[str, Any] = {"decided_by": admin.id, "closed_at": NOW, "maybe_one_person": False}
+    await world.change(other, status="approved", applied_first=True, applied_version=3, **seen)
+    alert = await rule_changes_applied(world.session, NOW)
+    names = ", ".join(f"“{each.name}”" for each in (rule, other, *more))
+    assert alert and alert.message == (
+        f"6 changes were made to rules: {names}. Another admin has to look at them."
+    )
+    assert alert.details == {"change_ids": [str(change.id) for change in changes]}
+    assert await rule_changes_applied(world.session, NOW) is None
+
+
 @pytest.fixture(scope="module")
 def own_settings(settings: Settings) -> Settings:
     own = settings.model_copy(update={"postgres_db": "riskshield_test_alerts"})
@@ -374,6 +482,7 @@ async def own(own_settings: Settings) -> AsyncIterator[AsyncEngine]:
     async with AsyncSession(engine) as session, session.begin():
         await session.execute(delete(Alert))
         await session.execute(delete(PaymentStop))
+        await session.execute(delete(RuleChange))
     await engine.dispose()
 
 
@@ -462,6 +571,28 @@ async def test_two_programs_do_not_send_or_save_anything_twice(
         await asyncio.gather(*(look_and_send(own, client, settings, DASHBOARD) for _ in range(4)))
     assert len(slack.got) == len(set(slack.got)) == 7
     assert sum("Kill switch used" in text for text in slack.got) == 1
+
+
+async def test_slack_hears_of_changes_to_rules(own: AsyncEngine) -> None:
+    async with AsyncSession(own) as session, session.begin():
+        world = World(session)
+        await world.setup()
+        rule = await world.rule("<!channel>")
+        now = datetime.now(UTC)
+        await world.change(rule, now)
+        await world.apply(rule, 2, now)
+        email = world.staff.email
+    slack, settings = Slack(), AlertSettings(slack_webhook_url=SecretStr(ADDRESS))
+    for _ in range(2):
+        await look_and_send(own, slack.client(), settings, DASHBOARD)
+    link = "<https://risk.example.com/alerts|Open in RiskShield>"
+    assert slack.got == [
+        "*Rule change waiting:* A change to the rule “&lt;!channel&gt;” waits for another admin's"
+        f" approval. {link}",
+        "*Rule changed without approval:* The rule “&lt;!channel&gt;” was changed. Another admin"
+        f" has to look at it. {link}",
+    ]
+    assert not any(email in text or "Secret" in text for text in slack.got)
 
 
 async def test_one_check_that_fails_does_not_stop_the_rest(
@@ -649,8 +780,53 @@ async def test_the_page_has_what_slack_must_not_see(
         for customer in rest[:10]
     ]
     assert first["many_stopped"] is None and many["accounts"] == []
+    assert (first["rule_changes"], first["total_rule_changes"]) == ([], 0)
     assert many["many_stopped"]["rule"] == "Large payment"
     assert (many["many_stopped"]["customers_stopped"], many["total_accounts"]) == (13, 0)
+
+
+async def test_the_page_says_who_changed_a_rule_and_what_became_of_it(
+    own: AsyncEngine, staff: httpx.AsyncClient
+) -> None:
+    now = datetime.now(UTC)
+    async with AsyncSession(own, expire_on_commit=False) as session, session.begin():
+        world = World(session)
+        await world.setup()
+        rules = [await world.rule() for _ in range(12)]
+        first = await world.change(rules[0], now - 2 * MINUTE)
+        assert await rule_changes_waiting(session, now - MINUTE)
+        for rule in rules[1:]:
+            await world.change(rule, now)
+        assert await rule_changes_waiting(session, now)
+        await world.apply(rules[0], 2, now)
+        assert await rule_changes_applied(session, now + MINUTE)
+        first.status, first.closed_at = "withdrawn", now
+        rules[0].name = f"Renamed {uuid4()}"
+        email = world.staff.email
+
+    def item(rule: Rule, status: str) -> dict[str, str]:
+        return {
+            "rule_id": str(rule.id),
+            "rule": rule.name,
+            "asked_by": email,
+            "status": status,
+        }
+
+    applied, many, one = (await read(staff))["items"]
+    assert (one["rule_changes"], one["total_rule_changes"]) == ([item(rules[0], "withdrawn")], 1)
+    assert many["rule_changes"] == [item(rule, "waiting") for rule in rules[1:11]]
+    assert many["total_rule_changes"] == 11
+    assert applied["rule_changes"] == [item(rules[0], "unapproved")]
+    assert (one["accounts"], one["total_accounts"], one["many_stopped"]) == ([], 0, None)
+    assert (await read(staff, "?kind=rule_waiting"))["total"] == 2
+    assert (await read(staff, "?kind=rule_applied"))["total"] == 1
+
+    # Nothing marks a change when its time is up.
+    async with AsyncSession(own) as session, session.begin():
+        await session.execute(update(RuleChange).values(created_at=now - 8 * DAY))
+    applied, many, one = (await read(staff))["items"]
+    assert {change["status"] for change in many["rule_changes"]} == {"expired"}
+    assert applied["rule_changes"][0]["status"] == "unapproved"
 
 
 async def test_the_page_knows_whether_the_program_runs(

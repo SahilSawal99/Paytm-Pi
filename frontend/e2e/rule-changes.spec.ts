@@ -43,6 +43,11 @@ const card = (page: Page, title: string | RegExp) =>
 
 const waiting = (page: Page) => card(page, "A change waits for approval");
 
+const menu = (page: Page) =>
+  page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: /^Rules/ });
+
 const effect = (page: Page) =>
   page.getByRole("region", { name: "Effect on past events" });
 
@@ -119,6 +124,7 @@ test("a new rule counts once another admin has approved it", async ({
   await expect(waiting(page).getByRole("button")).toHaveText(["Withdraw"]);
 
   await open(other, name);
+  await expect(menu(other)).toHaveText(/^Rules\d+ waiting for your decision$/);
   await expect(waiting(other)).toContainText("e2e-admin");
   await expect(waiting(other)).toContainText("Many reports about this amount");
   await expect(waiting(other).getByRole("listitem")).toHaveText([
@@ -452,6 +458,38 @@ test("it warns when nobody can approve, or one person might", async ({
   await expect(version(page, 1)).toContainText(
     "One person may have used both accounts.",
   );
+});
+
+test("the menu counts the changes that this admin can decide on", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await signInAs(page, "admin");
+  // Made up, because other tests ask for changes at the same time.
+  let changes = [{ mine: true }, { mine: false }, { mine: false }];
+  let asked = 0;
+  await page.route("**/api/rule-changes", (route) => {
+    asked += 1;
+    return route.fulfill({ json: changes });
+  });
+  await page.goto("/cases");
+  await expect(menu(page)).toHaveText("Rules2 waiting for your decision");
+
+  // It keeps looking, on any page.
+  changes = [{ mine: true }];
+  await page.clock.runFor("01:01");
+  await expect(menu(page)).toHaveText("Rules");
+  expect(asked).toBe(2);
+});
+
+test("an analyst has nothing to decide", async ({ page }) => {
+  await signInAs(page, "analyst");
+  const asked: string[] = [];
+  page.on("request", (request) => asked.push(request.url()));
+  await page.goto("/cases");
+  await page.waitForLoadState("networkidle");
+  await expect(menu(page)).toHaveText("Rules");
+  expect(asked.filter((url) => url.endsWith("/rule-changes"))).toEqual([]);
 });
 
 test("the rules can be used when the changes can't be loaded", async ({

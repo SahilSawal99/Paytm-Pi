@@ -63,6 +63,27 @@ test("an alert leads to the rule and the cases behind it", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Cases" })).toBeVisible();
 });
 
+test("an alert says who changed a rule, and what became of it", async ({
+  page,
+}) => {
+  await signInAs(page, "analyst");
+  await page.goto("/alerts");
+  await page.getByLabel("Show").selectOption("Rule changed without approval");
+  await expect(page.getByRole("row")).toHaveCount(2);
+  await expect(page.getByRole("row").nth(1)).toContainText(
+    `Rule “Too many payments” changed by ${E2E_USERS.admin.email}, approved`,
+  );
+  await page.getByLabel("Show").selectOption("Rule change waiting");
+  await expect(page.getByRole("row").nth(1)).toContainText(
+    `Rule “Too many payments” asked by ${E2E_USERS.admin.email}, withdrawn`,
+  );
+  await page.getByRole("link", { name: "Rule “Too many payments”" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Too many payments" }),
+  ).toBeVisible();
+  await expect(page.getByText("“Fewer false alarms”")).toBeVisible();
+});
+
 test("alerts fit on a phone", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await signInAs(page, "analyst");

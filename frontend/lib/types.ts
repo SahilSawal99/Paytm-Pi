@@ -460,7 +460,12 @@ export type AiSummaryState = {
   summary: AiSummary | null;
 };
 
-export type AlertKind = "many_stopped" | "kill_switch" | "cases_waiting";
+export type AlertKind =
+  | "many_stopped"
+  | "kill_switch"
+  | "cases_waiting"
+  | "rule_waiting"
+  | "rule_applied";
 export type SlackStatus = "sent" | "waiting" | "not_sent";
 
 /** Something that needs a person. */
@@ -483,6 +488,14 @@ export type AlertItem = {
   /** Only the first few. Nobody in stopped_by means the customer did it. */
   accounts: { account_id: string; stopped_by: string | null }[];
   total_accounts: number;
+  /** Only the first few, and what has become of them since. */
+  rule_changes: {
+    rule_id: string;
+    rule: string;
+    asked_by: string;
+    status: RuleChangeStatus;
+  }[];
+  total_rule_changes: number;
 };
 
 export type AlertsPage = Page<AlertItem> & {

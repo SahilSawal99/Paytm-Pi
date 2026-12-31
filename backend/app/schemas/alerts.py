@@ -3,7 +3,7 @@ from uuid import UUID
 
 from pydantic import BaseModel
 
-from app.models.enums import AlertKind, SlackStatus
+from app.models.enums import AlertKind, RuleChangeStatus, SlackStatus
 from app.schemas.common import Page
 
 
@@ -25,6 +25,16 @@ class StoppedAccount(BaseModel):
     stopped_by: str | None
 
 
+class ChangedRule(BaseModel):
+    rule_id: UUID
+    # Its name by now.
+    rule: str
+    # Their email.
+    asked_by: str
+    # What has become of the change since.
+    status: RuleChangeStatus
+
+
 class AlertItem(BaseModel):
     id: UUID
     kind: AlertKind
@@ -37,6 +47,9 @@ class AlertItem(BaseModel):
     # Only for the kill switch: the first few, and how many there are.
     accounts: list[StoppedAccount]
     total_accounts: int
+    # Only for changes to rules, in the same way.
+    rule_changes: list[ChangedRule]
+    total_rule_changes: int
 
 
 class AlertsResponse(Page[AlertItem]):

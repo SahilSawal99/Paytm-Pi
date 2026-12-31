@@ -519,7 +519,11 @@ async def test_it_says_when_one_person_may_have_used_both_accounts(
     assert (await decide(other, change, "approve")).status_code == 204
     assert (await rule.changes(admin))[0]["maybe_one_person"] is expected
     assert (await history(admin, rule.id))[0]["approval"]["maybe_one_person"] is expected
+
+    # The same for a change that counts already, before anyone has looked at it.
     await rule.turn(admin, False, apply_now=True)
+    assert (await rule.changes(other))[0]["maybe_one_person"] is expected
+    assert (await rule.changes(admin))[0]["maybe_one_person"] is None
 
 
 async def test_resetting_the_askers_password_shows(admin: AsyncClient, other: AsyncClient) -> None:

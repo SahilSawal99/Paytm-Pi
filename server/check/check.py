@@ -41,6 +41,7 @@ PROJECT = "riskshield-server-check"
 DOMAIN = "riskshield.test"
 SITE = f"https://{DOMAIN}:8443"
 ORIGIN = {"Origin": f"https://{DOMAIN}"}
+APPLIED_AT_ONCE = "Exactly one paisa"
 # Fails to sign in while claiming to have another address, then prints its real one.
 SIGN_IN_FROM_INSIDE = f"""
 process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";
@@ -288,7 +289,21 @@ async def check_rules(client: httpx.AsyncClient, report: Report) -> None:
     works = answer.status_code == 202 and same
     report("a change to a rule waits for another admin, as the settings say", works, answer.text)
     [change] = (await client.get("/api/rule-changes")).json()
-    await client.post(f"/api/rule-changes/{change['id']}/withdraw")
+    await client.post(f"/api/rule-changes/{change['id']}/withdraw", headers=ORIGIN)
+    # For check_alerts. No payment here is this small.
+    at_once = {
+        "name": APPLIED_AT_ONCE,
+        "category": "transaction_fraud",
+        "event_type": "payment",
+        "condition": {"all": [{"field": "amount_paise", "op": "eq", "value": 1}]},
+        "outcome": "challenge",
+        "enabled": True,
+        "reason": "An emergency",
+        "apply_now": True,
+    }
+    answer = await client.post("/api/rules", headers=ORIGIN, json=at_once)
+    works = answer.status_code == 201 and answer.json()["enabled"]
+    report("in an emergency, a change counts at once", works, answer.text)
 
 
 async def check_decisions(client: httpx.AsyncClient, server: Server, report: Report) -> None:
@@ -402,7 +417,7 @@ async def check_alerts(client: httpx.AsyncClient, server: Server, report: Report
         await asyncio.sleep(0.5)
         found = (await client.get("/api/alerts")).json()
         alerts = {item["kind"]: item for item in found["items"] if item["slack"] == "sent"}
-        if {"kill_switch", "cases_waiting"} <= alerts.keys():
+        if {"kill_switch", "cases_waiting", "rule_applied"} <= alerts.keys():
             break
     alert = alerts.get("kill_switch")
     works = found["running"] and alert
@@ -418,7 +433,14 @@ async def check_alerts(client: httpx.AsyncClient, server: Server, report: Report
     text = "2 cases have been open for more than 4 hours. Nobody has taken 1 of them."
     works = len(sent) == 1 and text in sent[0]
     report("Slack is told how many waiting cases nobody has taken", works, sent)
-    report("Slack isn't told who has the others", not any(me in text for text in messages()))
+    sent = [text for text in messages() if text.startswith("*Rule changed without approval:*")]
+    changes = alerts["rule_applied"]["rule_changes"] if "rule_applied" in alerts else []
+    works = len(sent) == 1 and APPLIED_AT_ONCE in sent[0]
+    works = works and [change["asked_by"] for change in changes] == [me]
+    report("Slack is told which rule was changed without approval", works, (sent, changes))
+    secret = (me, "An emergency")
+    hidden = not any(word in text for word in secret for text in messages())
+    report("Slack isn't told who did that and why, or who has the other cases", hidden)
 
 
 async def check_held_payment(client: httpx.AsyncClient, server: Server, report: Report) -> None:

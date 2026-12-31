@@ -12,6 +12,8 @@ export function useApi<T>(
   path: string,
   options: {
     live?: boolean;
+    /** Ask again after this many milliseconds. */
+    every?: number;
     list?: boolean;
     fresh?: boolean;
     /** Whether something is about to change, so it's worth asking every second. */
@@ -26,7 +28,7 @@ export function useApi<T>(
         ? SOON_MS
         : options.live
           ? LIVE_REFRESH_MS
-          : false,
+          : (options.every ?? false),
     placeholderData: options.list ? keepPreviousData : undefined,
     // For forms: always start from the server's copy, then leave it alone while editing.
     ...(options.fresh && {

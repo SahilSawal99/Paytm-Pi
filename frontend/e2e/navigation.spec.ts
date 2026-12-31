@@ -8,7 +8,8 @@ const PAGE_REQUESTS = /[?&]_rsc=/;
 const menu = (page: Page, name: string) =>
   page
     .getByRole("navigation", { name: "Main" })
-    .getByRole("link", { name, exact: true });
+    // There may be a number after it, because other tests ask for changes to rules.
+    .getByRole("link", { name: new RegExp(`^${name}`) });
 
 /**
  * From here on, a page that isn't there yet can't be loaded. Next.js then loads the whole site again

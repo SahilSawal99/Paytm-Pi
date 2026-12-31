@@ -89,6 +89,8 @@ class AlertKind(StrEnum):
     MANY_STOPPED = "many_stopped"
     KILL_SWITCH = "kill_switch"
     CASES_WAITING = "cases_waiting"
+    RULE_WAITING = "rule_waiting"
+    RULE_APPLIED = "rule_applied"  # without approval
 
 
 class SlackStatus(StrEnum):

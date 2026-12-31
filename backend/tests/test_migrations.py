@@ -314,3 +314,18 @@ def test_taken_cases_stay_with_the_person(settings: Settings) -> None:
         ("one person", "open", "first", 1),
         ("two people", "open", "last", 3),
     ]
+
+
+def test_going_back_removes_only_alerts_about_rules(settings: Settings) -> None:
+    own = settings.model_copy(update={"postgres_db": "riskshield_test_backfill"})
+    recreate_database(own)
+    config = alembic_config(own)
+    command.upgrade(config, "head")
+    run(
+        own,
+        "INSERT INTO alerts (kind, message, details)"
+        " SELECT kind, 'x', '{}' FROM unnest(ARRAY['kill_switch', 'rule_waiting', 'rule_applied'])"
+        " AS kind",
+    )
+    command.downgrade(config, "a94c2e7d1b36")
+    assert [row.kind for row in run(own, "SELECT kind FROM alerts")] == ["kill_switch"]

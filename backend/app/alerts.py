@@ -33,6 +33,8 @@ from app.services.alerts import (
     cases_waiting,
     kill_switch_used,
     many_payments_stopped,
+    rule_changes_applied,
+    rule_changes_waiting,
 )
 from app.services.programs import explain, is_running
 from app.services.time_limit import time_limit
@@ -60,6 +62,8 @@ async def look_and_send(
         many_payments_stopped,
         kill_switch_used,
         partial(cases_waiting, hours=alerts.alert_case_hours),
+        rule_changes_waiting,
+        rule_changes_applied,
     ]
     steps = [partial(find_alert, engine, check) for check in checks]
     if alerts.slack_webhook_url.get_secret_value():

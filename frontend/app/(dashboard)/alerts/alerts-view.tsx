@@ -10,7 +10,7 @@ import { QueryView } from "@/components/query-view";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { TableCell, TableHead, TableRow } from "@/components/ui/table";
 import { accountPath, formatNumber, formatShare } from "@/lib/format";
-import { ALERT_KINDS } from "@/lib/labels";
+import { ALERT_KINDS, RULE_CHANGE_STATUSES } from "@/lib/labels";
 import type { AlertItem, AlertsPage } from "@/lib/types";
 import { useApi } from "@/lib/use-api";
 import { useUrlFilters, withQuery } from "@/lib/use-url-filters";
@@ -58,8 +58,9 @@ export function AlertsView() {
                 ) : (
                   <p>
                     No alerts yet. There will be one when many payments are
-                    stopped, when a customer&apos;s payments are stopped, or
-                    when a case waits too long.
+                    stopped, when a customer&apos;s payments are stopped, when a
+                    case waits too long, or when a change to a rule needs
+                    another admin.
                   </p>
                 )
               }
@@ -123,7 +124,25 @@ function Details({ alert }: { alert: AlertItem }) {
   if (alert.kind === "cases_waiting")
     return <TextLink href="/cases">Open cases</TextLink>;
 
-  const more = alert.total_accounts - alert.accounts.length;
+  if (alert.rule_changes.length > 0) {
+    return (
+      <ul>
+        {alert.rule_changes.map(
+          ({ rule_id, rule, asked_by, status }, index) => (
+            <li key={index}>
+              <TextLink href={`/rules/${rule_id}`}>Rule “{rule}”</TextLink>{" "}
+              <span className="text-muted-foreground">
+                {alert.kind === "rule_waiting" ? "asked by" : "changed by"}{" "}
+                {asked_by}, {RULE_CHANGE_STATUSES[status]}
+              </span>
+            </li>
+          ),
+        )}
+        <More count={alert.total_rule_changes - alert.rule_changes.length} />
+      </ul>
+    );
+  }
+
   return (
     <ul>
       {alert.accounts.map(({ account_id, stopped_by }, index) => (
@@ -134,10 +153,15 @@ function Details({ alert }: { alert: AlertItem }) {
           </span>
         </li>
       ))}
-      {more > 0 && (
-        <li className="text-muted-foreground">and {formatNumber(more)} more</li>
-      )}
+      <More count={alert.total_accounts - alert.accounts.length} />
     </ul>
+  );
+}
+
+function More({ count }: { count: number }) {
+  if (count <= 0) return null;
+  return (
+    <li className="text-muted-foreground">and {formatNumber(count)} more</li>
   );
 }
 

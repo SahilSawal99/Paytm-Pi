@@ -6,19 +6,22 @@ Each check gets the time to look from, and saves at most one alert.
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, exists, func, select
+from sqlalchemy import ColumnElement, and_, exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Alert, Case, Customer, Decision, Event, PaymentStop
-from app.models.enums import AlertKind, EventType
+from app.models import Alert, Case, Customer, Decision, Event, PaymentStop, Rule, RuleChange
+from app.models.enums import AlertKind, EventType, RuleChangeStatus
 from app.services.case_status import is_open
 from app.services.cases import is_holder
+from app.services.rule_changes import WAITS_FOR
 from app.services.verdicts import STOPPED
 
 TITLES = {
     AlertKind.MANY_STOPPED: "Many payments stopped",
     AlertKind.KILL_SWITCH: "Kill switch used",
     AlertKind.CASES_WAITING: "Cases waiting",
+    AlertKind.RULE_WAITING: "Rule change waiting",
+    AlertKind.RULE_APPLIED: "Rule changed without approval",
 }
 
 # An alert that Slack hasn't accepted by then stays unsent. It would be old news.
@@ -38,6 +41,7 @@ CASES_AGAIN_AFTER = timedelta(hours=4)
 # Finds what happened while this wasn't running, but nothing that is long over.
 KILL_SWITCH_SINCE = timedelta(hours=24)
 ACCOUNTS_SHOWN = 5
+RULES_SHOWN = 5
 
 # Held or blocked by a rule. A stop by the customer is the only reason without one, and has an
 # alert of its own.
@@ -177,6 +181,70 @@ async def cases_waiting(session: AsyncSession, now: datetime, hours: int) -> Ale
             "oldest_at": oldest.isoformat(),
         },
     )
+
+
+async def rule_changes_waiting(session: AsyncSession, now: datetime) -> Alert | None:
+    """Those that another admin can still approve."""
+    in_time = RuleChange.created_at > now - WAITS_FOR
+    changes = await _new_changes(
+        session, now, AlertKind.RULE_WAITING, RuleChangeStatus.WAITING, in_time
+    )
+    if not changes:
+        return None
+    ids, rules = changes
+    if len(ids) == 1:
+        message = f"A change to the rule {rules} waits for another admin's approval."
+    else:
+        message = f"{len(ids)} changes to rules wait for another admin's approval: {rules}."
+    return _save(session, now, AlertKind.RULE_WAITING, message, {"change_ids": ids})
+
+
+async def rule_changes_applied(session: AsyncSession, now: datetime) -> Alert | None:
+    """Those that count already, and that no other admin has looked at."""
+    changes = await _new_changes(session, now, AlertKind.RULE_APPLIED, RuleChangeStatus.UNAPPROVED)
+    if not changes:
+        return None
+    ids, rules = changes
+    if len(ids) == 1:
+        message = f"The rule {rules} was changed. Another admin has to look at it."
+    else:
+        message = f"{len(ids)} changes were made to rules: {rules}."
+        message += " Another admin has to look at them."
+    return _save(session, now, AlertKind.RULE_APPLIED, message, {"change_ids": ids})
+
+
+async def _new_changes(
+    session: AsyncSession,
+    now: datetime,
+    kind: AlertKind,
+    status: RuleChangeStatus,
+    *which: ColumnElement[bool],
+) -> tuple[list[str], str] | None:
+    """The IDs of changes that no alert has mentioned yet, and the names of their rules."""
+    mentioned = exists().where(
+        Alert.kind == kind,
+        Alert.created_at >= RuleChange.created_at,
+        Alert.details["change_ids"].contains(func.jsonb_build_array(RuleChange.id)),
+    )
+    changes = (
+        await session.execute(
+            select(RuleChange.id, Rule.name)
+            .join(Rule, Rule.id == RuleChange.rule_id)
+            .where(
+                RuleChange.status == status,
+                RuleChange.created_at <= now,
+                ~mentioned,
+                *which,
+            )
+            .order_by(RuleChange.id)
+        )
+    ).all()
+    if not changes:
+        return None
+    names = [f"“{name}”" for name in dict.fromkeys(change.name for change in changes)]
+    more = len(names) - RULES_SHOWN
+    shown = ", ".join(names[:RULES_SHOWN]) + (f" and {more} more" if more > 0 else "")
+    return [str(change.id) for change in changes], shown
 
 
 def _payments_between(since: datetime, until: datetime) -> Any:

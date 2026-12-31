@@ -10,6 +10,7 @@ import type {
   PaymentVerdict,
   Role,
   RuleCategory,
+  RuleChangeStatus,
   SlackStatus,
 } from "./types";
 
@@ -72,6 +73,20 @@ export const ALERT_KINDS: Record<AlertKind, string> = {
   many_stopped: "Many payments stopped",
   kill_switch: "Kill switch used",
   cases_waiting: "Cases waiting",
+  rule_waiting: "Rule change waiting",
+  rule_applied: "Rule changed without approval",
+};
+
+/** What became of a change to a rule. */
+export const RULE_CHANGE_STATUSES: Record<RuleChangeStatus, string> = {
+  waiting: "still waiting",
+  unapproved: "not approved yet",
+  approved: "approved",
+  rejected: "rejected",
+  withdrawn: "withdrawn",
+  outdated: "ended, because the rule was changed in the meantime",
+  left: "ended, because they are no longer an admin",
+  expired: "ended, because nobody decided within 7 days",
 };
 
 export const SLACK_STATUSES: Record<SlackStatus, string> = {

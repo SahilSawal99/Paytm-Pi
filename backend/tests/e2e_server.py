@@ -31,10 +31,12 @@ from app.models import (
     Device,
     PaymentStop,
     Rule,
+    RuleChange,
     User,
 )
 from app.seed import PastPayment, add_past_payments, seed_all
 from app.services.alerts import kill_switch_used
+from app.services.rules import snapshot
 from tests.databases import recreate_database
 
 
@@ -54,6 +56,7 @@ async def seed(settings: Settings) -> None:
         # Approves what the first admin asks for.
         await add_staff(session, "e2e-approver", role="admin")
         await add_alerts(session)
+        await add_alerts_about_rules(session)
     await engine.dispose()
 
 
@@ -116,6 +119,44 @@ async def add_alerts(session: AsyncSession) -> None:
     alert = await kill_switch_used(session, datetime.now(UTC))
     assert alert
     alert.sent_at = now
+
+
+async def add_alerts_about_rules(session: AsyncSession) -> None:
+    """Both are over, so they change nothing for the tests of the rules."""
+    now = datetime.now(UTC)
+    rule = (await session.scalars(select(Rule).where(Rule.name == "Too many payments"))).one()
+    is_approver = User.email == "e2e-approver@riskshield.example"
+    approver = await session.scalar(select(User.id).where(is_approver))
+    asker = await session.scalar(select(User.id).where(User.role == "admin", ~is_approver))
+    about = {
+        "rule_id": rule.id,
+        "rule_version": 1,
+        "snapshot": snapshot(rule) | {"enabled": False},
+        "reason": "Fewer false alarms",
+        "asked_by": asker,
+        "created_at": now - timedelta(days=3),
+        "closed_at": now - timedelta(days=2),
+    }
+    waited = RuleChange(status="withdrawn", applied_first=False, **about)
+    applied = RuleChange(
+        status="approved",
+        applied_first=True,
+        applied_version=100,
+        decided_by=approver,
+        maybe_one_person=False,
+        **about,
+    )
+    session.add_all([waited, applied])
+    await session.flush()
+    for kind, change in (("rule_waiting", waited), ("rule_applied", applied)):
+        session.add(
+            Alert(
+                kind=kind,
+                message="Made up for the tests.",
+                details={"change_ids": [str(change.id)]},
+                created_at=now - timedelta(days=3),
+            )
+        )
 
 
 async def add_history(

@@ -15,7 +15,8 @@ import {
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-import type { Role } from "@/lib/types";
+import type { Role, RuleChange } from "@/lib/types";
+import { useApi } from "@/lib/use-api";
 import { cn } from "@/lib/utils";
 
 const LINKS = [
@@ -30,6 +31,24 @@ const LINKS = [
   { href: "/audit", label: "Audit log", icon: ScrollText, adminOnly: true },
   { href: "/settings", label: "Settings", icon: Settings },
 ];
+
+const A_MINUTE_MS = 60_000;
+
+/** How many changes to rules this admin can approve. Those they asked for need someone else. */
+function ChangesToDecide() {
+  // The Rules page says so if this can't be loaded.
+  const { data = [] } = useApi<RuleChange[]>("/rule-changes", {
+    every: A_MINUTE_MS,
+  });
+  const count = data.filter(({ mine }) => !mine).length;
+  if (count === 0) return null;
+  return (
+    <span className="ml-auto rounded-full bg-sidebar-primary px-2 text-xs/5 font-medium text-sidebar-primary-foreground">
+      {count}
+      <span className="sr-only"> waiting for your decision</span>
+    </span>
+  );
+}
 
 export function Nav({ role, className }: { role: Role; className?: string }) {
   const pathname = usePathname();
@@ -57,6 +76,7 @@ export function Nav({ role, className }: { role: Role; className?: string }) {
             >
               <Icon className="size-4" aria-hidden="true" />
               {label}
+              {href === "/rules" && role === "admin" && <ChangesToDecide />}
             </Link>
           );
         },

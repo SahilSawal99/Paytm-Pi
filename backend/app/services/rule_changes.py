@@ -50,8 +50,9 @@ _EXPIRED: ColumnElement[bool] = and_(
     RuleChange.status == RuleChangeStatus.WAITING,
     RuleChange.created_at <= func.now() - WAITS_FOR,
 )
-_STATUS = case((_EXPIRED, RuleChangeStatus.EXPIRED.value), else_=RuleChange.status)
-_OPEN = _STATUS.in_([RuleChangeStatus.WAITING, RuleChangeStatus.UNAPPROVED])
+# What became of it. Nothing marks it when its time is up.
+STATUS = case((_EXPIRED, RuleChangeStatus.EXPIRED.value), else_=RuleChange.status)
+_OPEN = STATUS.in_([RuleChangeStatus.WAITING, RuleChangeStatus.UNAPPROVED])
 
 
 class RuleOutdatedError(Exception):
@@ -220,7 +221,7 @@ async def _ask(
     session: AsyncSession, request: Request, admin: User, rule: Rule, change: RuleChange
 ) -> None:
     waiting = select(RuleChange.id).where(
-        RuleChange.rule_id == rule.id, _STATUS == RuleChangeStatus.WAITING
+        RuleChange.rule_id == rule.id, STATUS == RuleChangeStatus.WAITING
     )
     if await session.scalar(waiting):
         raise AlreadyWaitingError
@@ -370,7 +371,7 @@ async def _begin_with(
         raise ChangeNotFoundError
     # From here on, nobody else can change the rule or close this.
     rule = await get_rule(session, rule_id, lock=True)
-    found = select(RuleChange, _STATUS, User.email).join(User, User.id == RuleChange.asked_by)
+    found = select(RuleChange, STATUS, User.email).join(User, User.id == RuleChange.asked_by)
     change, status, asked_by = (
         await session.execute(found.where(RuleChange.id == change_id))
     ).one()
@@ -439,7 +440,7 @@ async def _list(
     result = await session.execute(
         select(
             RuleChange,
-            _STATUS.label("status"),
+            STATUS.label("status"),
             RuleVersion.snapshot.label("before"),
             asker.email.label("asked_by"),
             decider.email.label("decided_by"),

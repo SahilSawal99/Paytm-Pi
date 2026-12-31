@@ -129,7 +129,7 @@ rule has checked the past payments, so tests of a rule leave them out.
 | Alerts | What needed someone's attention, and whether Slack got it |
 | Accounts | Money in and out of each account, who it came from and went to, mule reviews, and stopping a customer's payments |
 | Devices | Who used a device, which of their payments were fraud, and marking it as used for fraud |
-| Rules | Admins create, edit and turn rules on or off. Everyone can read them, [test them](#test-a-rule-before-turning-it-on), [compare limits](#compare-limits) and see [what a change did](#see-what-a-change-really-did) |
+| Rules | Admins create, edit and turn rules on or off. Everyone can read them, [test them](#test-a-rule-before-turning-it-on), [compare limits](#compare-limits) and see [what a change did](#see-what-a-change-really-did). With two admins, one can [approve the other's changes](#have-a-second-admin-approve-changes) |
 | Results | Fraud stopped and missed, genuine payments stopped, how each rule did, decision time |
 | Audit log | Sign-ins, exactly what changed in a rule, case, account and device actions, and verdicts. Admins only |
 
@@ -193,6 +193,39 @@ history. The rule keeps its name and its category, and stays on or off.
 - Versions were on at different times, so a difference can come from the payments and not from the
   change.
 - Payments count for the version that decided on them, even if their verdict came later.
+
+### Have a second admin approve changes
+
+One wrong limit can block thousands of genuine payments, and one stolen password could switch off the
+rules that stop a thief. So RiskShield can wait for a second admin before a change to a rule counts.
+This is off at first, because it needs at least two admins. To switch it on, add the second one under
+**Settings**, put this in `.env`, and restart the API:
+
+```
+RULE_APPROVALS=true
+```
+
+1. An admin changes a rule, writes the reason and chooses **Ask for approval**. The rule keeps
+   deciding as before. A new rule is saved, but stays off.
+2. The other admins see a number beside **Rules** in the menu, and there is an [alert](#alerts).
+3. One of them opens the rule. It shows who asked and why, what changes, and what that would have
+   done to past payments. They approve it, or reject it with a reason.
+4. Once approved, the change counts from the next event. The history and the audit log show who asked,
+   who approved it, and why.
+
+- Turning a rule on or off needs approval, and so does editing one that is on. Editing a rule that is
+  off, or changing only a name or a category, doesn't.
+- **In an emergency**, choose **Apply it now, without approval**. The change counts at once, but there
+  is an alert, and the rule stays marked until another admin has approved the change. To undo it,
+  change the rule again.
+- Nobody can approve their own change. The server refuses it, and so does the database.
+- A rule can have one waiting change. It ends after 7 days, when the rule is changed in another way,
+  when the person who asked withdraws it, or when they are no longer an admin.
+- An admin who adds a second account could approve their own changes with it. RiskShield can't prevent
+  that, but it says so before and after an approval: if one of the two admins gave the other access in
+  the last 30 days, or if the same admin gave it to both. So the first approvals by a new admin have
+  this warning too.
+- Adding staff, replacing API keys and everything else that admins do needs no approval.
 
 ## Ask for a decision yourself
 
@@ -644,6 +677,8 @@ uv run python -m app.alerts
 | --- | --- | --- |
 | Many payments stopped | In 15 minutes, 10 or more customers had a payment held or blocked, and that share is at least 3 times the usual share of the last 7 days | At most once an hour |
 | Kill switch used | A customer or staff stopped a customer's payments | At most once a minute, for all of them together |
+| Rule change waiting | An admin asked for a change to a rule, and [another admin has to approve it](#have-a-second-admin-approve-changes) | At most once a minute, for all of them together |
+| Rule changed without approval | An admin applied a change to a rule at once, and no other admin has approved it yet | At most once a minute, for all of them together |
 | Cases waiting | A case has been open for more than 4 hours, even if someone has taken it. It says how many nobody has taken. Change the hours with `ALERT_CASE_HOURS` in `.env`, but keep them well below the 24 hours that a [held payment](#ask-what-staff-decided) waits | At most every 4 hours |
 
 Each alert is on the **Alerts** page. To get them in a Slack channel too, make an address for the
@@ -671,7 +706,7 @@ channel. Slack's free plan is enough. If a button has another name by now, look 
 - Anyone who has the address can post to your channel, so never share it. If it leaks, remove it in
   Slack and make another. Slack also looks for leaked ones online and switches them off.
 - Slack gets counts, names of rules and the last 4 characters of account IDs. It never gets full
-  IDs, staff names, notes or amounts. Those are on the Alerts page.
+  IDs, staff names, notes, reasons or amounts. Those are in RiskShield.
 - An alert is saved first and then sent. While Slack can't be reached, it is tried again every minute
   for an hour. If the program is cut off while sending, that alert may arrive twice.
 - Payments blocked by a customer's own stop don't count as stopped here, and one customer who
