@@ -2,6 +2,7 @@
 
 import {
   ArrowLeftRight,
+  Bell,
   FolderSearch,
   LayoutDashboard,
   ScrollText,
@@ -20,6 +21,7 @@ const LINKS = [
   { href: "/", label: "Overview", icon: LayoutDashboard },
   { href: "/transactions", label: "Transactions", icon: ArrowLeftRight },
   { href: "/cases", label: "Cases", icon: FolderSearch },
+  { href: "/alerts", label: "Alerts", icon: Bell },
   { href: "/accounts", label: "Accounts", icon: Users },
   { href: "/rules", label: "Rules", icon: SlidersHorizontal },
   { href: "/results", label: "Results", icon: Target },

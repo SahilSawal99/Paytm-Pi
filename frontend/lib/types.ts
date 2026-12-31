@@ -271,6 +271,36 @@ export type RuleField = {
 
 export type RuleFields = { fields: RuleField[]; operators: Operator[] };
 
+export type AlertKind = "many_stopped" | "kill_switch" | "cases_waiting";
+export type SlackStatus = "sent" | "waiting" | "not_sent";
+
+/** Something that needs a person. */
+export type AlertItem = {
+  id: string;
+  kind: AlertKind;
+  /** As sent to Slack, so without full account IDs. */
+  message: string;
+  created_at: string;
+  slack: SlackStatus;
+  /** Customers in a quarter of an hour, and how that usually is. */
+  many_stopped: {
+    customers_paying: number;
+    customers_stopped: number;
+    usual_customers_paying: number;
+    usual_customers_stopped: number;
+    rule_id: string;
+    rule: string;
+  } | null;
+  /** Only the first few. Nobody in stopped_by means the customer did it. */
+  accounts: { account_id: string; stopped_by: string | null }[];
+  total_accounts: number;
+};
+
+export type AlertsPage = Page<AlertItem> & {
+  /** Whether anything is looking for new alerts. */
+  running: boolean;
+};
+
 export type AuditEntry = {
   id: string;
   created_at: string;

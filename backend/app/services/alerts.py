@@ -19,6 +19,11 @@ TITLES = {
     AlertKind.CASES_WAITING: "Cases waiting",
 }
 
+# An alert that Slack hasn't accepted by then stays unsent. It would be old news.
+KEEP_TRYING = timedelta(hours=1)
+# What the program calls itself in PostgreSQL, so that the dashboard can tell whether it runs.
+PROGRAM = "riskshield alerts"
+
 # Many: at least this many customers in this much time, and this many times the usual share.
 WINDOW = timedelta(minutes=15)
 MANY_CUSTOMERS = 10
@@ -50,14 +55,15 @@ async def many_payments_stopped(session: AsyncSession, now: datetime) -> Alert |
     if stopped * usual_paying < TIMES_USUAL * usual_stopped * paying:
         return None
 
-    rule = Decision.reasons[0]["rule"].astext
+    # The strongest reason comes first.
+    rule_id, rule = (Decision.reasons[0][key].astext for key in ("rule_id", "rule"))
     customers = func.count(Event.customer_id.distinct())
     top = (
         await session.execute(
-            select(rule.label("rule"), customers.label("customers"))
+            select(rule_id.label("rule_id"), rule.label("rule"), customers.label("customers"))
             .join(Event, Event.id == Decision.event_id)
             .where(_payments_between(since, now), _BY_RULE)
-            .group_by(rule)
+            .group_by(rule_id, rule)
             .order_by(customers.desc(), rule)
             .limit(1)
         )
@@ -82,6 +88,7 @@ async def many_payments_stopped(session: AsyncSession, now: datetime) -> Alert |
             "customers_stopped": stopped,
             "usual_customers_paying": usual_paying,
             "usual_customers_stopped": usual_stopped,
+            "rule_id": top.rule_id,
             "rule": top.rule,
             "rule_customers": top.customers,
         },

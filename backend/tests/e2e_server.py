@@ -5,6 +5,7 @@ import os
 from datetime import UTC, datetime, timedelta
 
 import uvicorn
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from alembic import command
@@ -14,8 +15,18 @@ from app.core.database import create_engine
 from app.core.migrations import alembic_config
 from app.core.security import hash_password
 from app.main import create_app
-from app.models import Customer, CustomerDevice, Device, User
+from app.models import (
+    Alert,
+    ApiKey,
+    Customer,
+    CustomerDevice,
+    Device,
+    PaymentStop,
+    Rule,
+    User,
+)
 from app.seed import PastPayment, add_past_payments, seed_all
+from app.services.alerts import kill_switch_used
 from tests.databases import recreate_database
 
 
@@ -32,6 +43,7 @@ async def seed(settings: Settings) -> None:
             session, "e2e-newcomer", temporary_until=datetime.now(UTC) + timedelta(days=3)
         )
         await add_staff(session, "e2e-changer")
+        await add_alerts(session)
     await engine.dispose()
 
 
@@ -46,6 +58,50 @@ async def add_staff(
             role="analyst",
         )
     )
+
+
+async def add_alerts(session: AsyncSession) -> None:
+    """One of each kind, and each with another end. Nothing looks for new ones in these tests."""
+    now = datetime.now(UTC)
+    rule = (await session.scalars(select(Rule).where(Rule.name == "High amount"))).one()
+    details = {
+        "customers_paying": 200,
+        "customers_stopped": 24,
+        "usual_customers_paying": 10_000,
+        "usual_customers_stopped": 200,
+        "rule_id": str(rule.id),
+        "rule": rule.name,
+    }
+    message = "24 customers had a payment held or blocked."
+    session.add_all(
+        [
+            Alert(
+                kind="many_stopped",
+                message=message,
+                details=details,
+                created_at=now - timedelta(days=2),
+            ),
+            Alert(
+                kind="cases_waiting",
+                message="3 cases have been open for more than 4 hours.",
+                details={"cases": 3},
+                created_at=now - timedelta(minutes=5),
+            ),
+        ]
+    )
+
+    key = await session.scalar(select(ApiKey.id))
+    analyst = await session.scalar(select(User.id).where(User.role == "analyst").limit(1))
+    customers = [Customer(external_ref=f"e2e_alert_{name}") for name in ("by_app", "by_staff")]
+    session.add_all(customers)
+    await session.flush()
+    session.add(PaymentStop(customer_id=customers[0].id, stopped=True, api_key_id=key))
+    await session.flush()
+    session.add(PaymentStop(customer_id=customers[1].id, stopped=True, changed_by=analyst))
+    await session.flush()
+    alert = await kill_switch_used(session, datetime.now(UTC))
+    assert alert
+    alert.sent_at = now
 
 
 async def add_history(

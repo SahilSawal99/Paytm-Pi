@@ -5,6 +5,7 @@ import {
   CircleDashed,
   CircleDot,
   CirclePause,
+  Clock,
   OctagonPause,
   ShieldCheck,
   ShieldQuestion,
@@ -21,6 +22,7 @@ import {
   CHECK_RESULTS,
   OUTCOMES,
   PAYMENT_VERDICTS,
+  SLACK_STATUSES,
 } from "@/lib/labels";
 import type {
   AccountVerdict,
@@ -28,6 +30,7 @@ import type {
   ExtraCheck,
   Outcome,
   PaymentVerdict,
+  SlackStatus,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -112,6 +115,18 @@ export function CaseStatusBadge({ status }: { status: CaseStatus }) {
     <Badge variant="outline" className="gap-1 bg-card">
       <Icon aria-hidden="true" />
       {CASE_STATUSES[status]}
+    </Badge>
+  );
+}
+
+const SLACK_ICONS = { sent: Check, waiting: Clock, not_sent: X };
+
+export function SlackBadge({ status }: { status: SlackStatus }) {
+  const Icon = SLACK_ICONS[status];
+  return (
+    <Badge variant="outline" className="gap-1 bg-card">
+      <Icon aria-hidden="true" />
+      {SLACK_STATUSES[status]}
     </Badge>
   );
 }

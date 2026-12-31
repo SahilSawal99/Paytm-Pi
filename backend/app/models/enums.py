@@ -55,6 +55,12 @@ class AlertKind(StrEnum):
     CASES_WAITING = "cases_waiting"
 
 
+class SlackStatus(StrEnum):
+    SENT = "sent"
+    WAITING = "waiting"  # still trying
+    NOT_SENT = "not_sent"  # gave up, or Slack isn't set up
+
+
 class ReviewSource(StrEnum):
     CLIENT = "client"  # reported through the API
     STAFF = "staff"

@@ -12,14 +12,17 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engin
 IDLE_SECONDS = 5
 
 
-def create_engine(url: URL) -> AsyncEngine:
+def create_engine(url: URL, program: str = "riskshield") -> AsyncEngine:
     engine = create_async_engine(
         url,
         # All of these stay open once used. Opening one takes longer than deciding a payment, so
         # there are no extra ones that open and close when it is busy.
         pool_size=20,
         max_overflow=0,
-        connect_args={"timeout": 5, "server_settings": {"timezone": "UTC"}},
+        connect_args={
+            "timeout": 5,
+            "server_settings": {"timezone": "UTC", "application_name": program},
+        },
     )
     event.listen(engine.sync_engine, "checkin", _note_time)
     event.listen(engine.sync_engine, "checkout", _replace_if_broken)

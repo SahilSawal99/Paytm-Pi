@@ -1,5 +1,6 @@
 import type {
   AccountVerdict,
+  AlertKind,
   CaseStatus,
   CheckResult,
   EventType,
@@ -8,6 +9,7 @@ import type {
   PaymentVerdict,
   Role,
   RuleCategory,
+  SlackStatus,
 } from "./types";
 
 export const ROLES: Record<Role, string> = {
@@ -57,6 +59,18 @@ export const CHECK_ENDS = {
   not_passed: "Failed or no answer",
   customer_stopped: "Stopped by the customer",
   no_result: "No result",
+};
+
+export const ALERT_KINDS: Record<AlertKind, string> = {
+  many_stopped: "Many payments stopped",
+  kill_switch: "Kill switch used",
+  cases_waiting: "Cases waiting",
+};
+
+export const SLACK_STATUSES: Record<SlackStatus, string> = {
+  sent: "Sent",
+  waiting: "Waiting to be sent",
+  not_sent: "Not sent",
 };
 
 export const RULE_CATEGORIES: Record<RuleCategory, string> = {

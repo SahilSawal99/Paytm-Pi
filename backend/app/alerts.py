@@ -22,12 +22,17 @@ from app.core.database import create_engine
 from app.core.logging import log
 from app.models import Alert
 from app.models.enums import AlertKind
-from app.services.alerts import TITLES, cases_waiting, kill_switch_used, many_payments_stopped
+from app.services.alerts import (
+    KEEP_TRYING,
+    PROGRAM,
+    TITLES,
+    cases_waiting,
+    kill_switch_used,
+    many_payments_stopped,
+)
 from app.services.time_limit import time_limit
 
 EVERY = timedelta(minutes=1)
-# An alert that Slack hasn't accepted by then stays unsent. It would be old news.
-KEEP_TRYING = timedelta(hours=1)
 # Slack accepts about one message a second.
 PAUSE_SECONDS = 1
 TIME_LIMIT_MS = 5_000
@@ -129,7 +134,7 @@ async def run() -> None:
     settings, alerts = get_settings(), AlertSettings()
     if not alerts.slack_webhook_url.get_secret_value():
         log("SLACK_WEBHOOK_URL is empty, so alerts are only saved and shown here")
-    engine = create_engine(settings.database_url)
+    engine = create_engine(settings.database_url, PROGRAM)
     try:
         async with httpx.AsyncClient(timeout=10) as client:
             log("Looking for alerts every minute")

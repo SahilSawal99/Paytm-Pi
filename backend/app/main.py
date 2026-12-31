@@ -7,6 +7,7 @@ from fastapi.exceptions import RequestValidationError
 
 from app.api import (
     accounts,
+    alerts,
     api_keys,
     audit_log,
     auth,
@@ -66,7 +67,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # Everything the dashboard calls. It signs in with a cookie, so writes check the origin.
     dashboard = APIRouter(prefix="/api", dependencies=[Depends(check_origin)])
-    for page in (auth, overview, transactions, cases, accounts, rules, results, audit_log):
+    pages = (auth, overview, transactions, cases, alerts, accounts, rules, results, audit_log)
+    for page in pages:
         dashboard.include_router(page.router)
     for setting in (staff, api_keys):
         dashboard.include_router(setting.router)

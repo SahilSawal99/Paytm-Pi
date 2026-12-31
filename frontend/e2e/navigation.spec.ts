@@ -29,6 +29,7 @@ test("pages from the menu are loaded before they are chosen", async ({
   for (const name of [
     "Transactions",
     "Cases",
+    "Alerts",
     "Accounts",
     "Rules",
     "Results",

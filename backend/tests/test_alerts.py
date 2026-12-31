@@ -19,6 +19,7 @@ from app.alerts import SlackError, look_and_send, post, send_alerts, slack_text
 from app.core.config import AlertSettings, Settings
 from app.core.database import create_engine
 from app.core.migrations import alembic_config
+from app.main import create_app
 from app.models import (
     Alert,
     ApiKey,
@@ -31,7 +32,13 @@ from app.models import (
     User,
 )
 from app.rules.engine import PAYMENTS_STOPPED
-from app.services.alerts import cases_waiting, kill_switch_used, many_payments_stopped
+from app.services.alerts import (
+    PROGRAM,
+    cases_waiting,
+    kill_switch_used,
+    many_payments_stopped,
+)
+from tests.conftest import signed_in
 from tests.databases import recreate_database
 
 # Long before anything that other tests make, so that only this test's rows are in the period.
@@ -132,7 +139,8 @@ async def test_many_customers_with_a_stopped_payment(world: World) -> None:
     await world.pay(regular[:38], NOW - DAY)
     await world.pay(regular[38:], NOW - DAY, "hold")
     await world.pay(regular[:28])
-    await world.pay(regular[28:35], outcome="block", reasons=by_rule("New device"))
+    new_device = by_rule("New device")
+    await world.pay(regular[28:35], outcome="block", reasons=new_device)
     await world.pay(regular[35:], outcome="hold")
 
     alert = await many_payments_stopped(world.session, NOW)
@@ -147,6 +155,7 @@ async def test_many_customers_with_a_stopped_payment(world: World) -> None:
         "customers_stopped": 12,
         "usual_customers_paying": 40,
         "usual_customers_stopped": 2,
+        "rule_id": new_device[0]["rule_id"],
         "rule": "New device",
         "rule_customers": 7,
     }
@@ -477,3 +486,121 @@ def test_a_wrong_address_is_refused_without_showing_it(
         AlertSettings()
     assert "must start with https://hooks.slack.com/" in str(error.value)
     assert "secret" not in str(error.value)
+
+
+# The Alerts page.
+
+
+@pytest.fixture
+async def staff(own: AsyncEngine, own_settings: Settings) -> AsyncIterator[httpx.AsyncClient]:
+    app = create_app(own_settings)
+    async with app.router.lifespan_context(app), signed_in(app, "analyst") as client:
+        yield client
+
+
+async def read(client: httpx.AsyncClient, query: str = "") -> dict[str, Any]:
+    response = await client.get(f"/api/alerts{query}")
+    assert response.status_code == 200, response.text
+    found: dict[str, Any] = response.json()
+    return found
+
+
+async def test_only_staff_can_read_alerts(own_settings: Settings) -> None:
+    app = create_app(own_settings)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url="http://test") as client,
+    ):
+        assert (await client.get("/api/alerts")).status_code == 401
+
+
+async def test_the_page_says_what_became_of_each_alert(
+    own: AsyncEngine, staff: httpx.AsyncClient
+) -> None:
+    assert await read(staff) == {
+        "items": [],
+        "total": 0,
+        "page": 1,
+        "page_size": 25,
+        "running": False,
+    }
+    await save(own, "sent", ago=3 * HOUR)
+    async with AsyncSession(own) as session, session.begin():
+        (await session.scalars(select(Alert))).one().sent_at = datetime.now(UTC)
+    await save(own, "gave up", ago=61 * MINUTE)
+    await save(own, "still trying", ago=59 * MINUTE)
+    found = await read(staff)
+    assert [(item["message"], item["slack"]) for item in found["items"]] == [
+        ("still trying", "waiting"),
+        ("gave up", "not_sent"),
+        ("sent", "sent"),
+    ]
+
+    second = await read(staff, "?page=2&page_size=2")
+    assert [item["message"] for item in second["items"]] == ["sent"]
+    assert second["total"] == 3
+    assert (await read(staff, "?kind=kill_switch"))["total"] == 0
+    assert (await read(staff, "?kind=cases_waiting"))["total"] == 3
+    assert (await staff.get("/api/alerts?kind=other")).status_code == 422
+
+
+async def test_the_page_has_what_slack_must_not_see(
+    own: AsyncEngine, staff: httpx.AsyncClient
+) -> None:
+    now = datetime.now(UTC)
+    async with AsyncSession(own, expire_on_commit=False) as session, session.begin():
+        world = World(session)
+        await world.setup()
+        one, *rest = customers = await world.customers(13)
+        await world.stop(one, now - 2 * MINUTE)
+        assert await kill_switch_used(session, now - MINUTE)
+        await world.stop(rest[0], now, changed_by=world.staff.id)
+        for customer in rest[1:]:
+            await world.stop(customer, now)
+        assert await kill_switch_used(session, now)
+        await world.pay(customers, now - MINUTE, "hold")
+        assert await many_payments_stopped(session, now + MINUTE)
+        email = world.staff.email
+
+    many, later, first = (await read(staff))["items"]
+    assert (first["accounts"], first["total_accounts"]) == (
+        [{"account_id": one.external_ref, "stopped_by": None}],
+        1,
+    )
+    assert later["total_accounts"] == 12
+    assert later["accounts"] == [
+        {"account_id": customer.external_ref, "stopped_by": email if customer is rest[0] else None}
+        for customer in rest[:10]
+    ]
+    assert first["many_stopped"] is None and many["accounts"] == []
+    assert many["many_stopped"]["rule"] == "Large payment"
+    assert (many["many_stopped"]["customers_stopped"], many["total_accounts"]) == (13, 0)
+
+
+async def test_the_page_knows_whether_the_program_runs(
+    own_settings: Settings, staff: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def wait_until_running(expected: bool) -> None:
+        for _ in range(100):
+            if (await read(staff))["running"] == expected:
+                return
+            await asyncio.sleep(0.02)
+        pytest.fail(f"running didn't become {expected}")
+
+    # In another database, so this one's program isn't running.
+    elsewhere = create_engine(own_settings.database_url.set(database="postgres"), PROGRAM)
+    async with elsewhere.connect():
+        assert (await read(staff))["running"] is False
+    await elsewhere.dispose()
+
+    # An address in .env would get real messages.
+    monkeypatch.setenv("SLACK_WEBHOOK_URL", "")
+    monkeypatch.setattr(program, "get_settings", lambda: own_settings)
+    running = asyncio.create_task(program.run())
+    await wait_until_running(True)
+    # Still so while it waits for the next minute.
+    await asyncio.sleep(0.2)
+    assert (await read(staff))["running"] is True
+    running.cancel()
+    await asyncio.gather(running, return_exceptions=True)
+    await wait_until_running(False)
