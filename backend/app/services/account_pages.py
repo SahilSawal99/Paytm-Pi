@@ -18,25 +18,44 @@ from app.schemas.accounts import (
     PaymentStopResponse,
 )
 from app.schemas.common import Page, PageParams, TimeRange
-from app.services.accounts import WINDOW, AccountNotFoundError, account_exists, percent
+from app.services.accounts import (
+    WINDOW,
+    AccountNotFoundError,
+    account_exists,
+    count_senders,
+    percent,
+)
 
 # How many accounts the graph can show around the one in the middle.
 NETWORK_SIZE = 50
+
+RECENT = Transfer.moved_at > func.now() - WINDOW
+RECEIVED = (
+    count_senders().label("senders"),
+    func.coalesce(func.sum(Transfer.amount_paise), 0).label("received"),
+)
 
 
 async def list_accounts(
     session: AsyncSession, page: PageParams, *, show: AccountFilter, starts_with: str | None
 ) -> Page[AccountSummary]:
     """The accounts paid by the most people come first."""
-    refs = _refs(show)
+    found = _received(show)
     if starts_with:
-        refs = (
-            select(refs.c.ref).where(refs.c.ref.startswith(starts_with, autoescape=True)).subquery()
-        )
+        found = found.where(found.selected_columns.ref.startswith(starts_with, autoescape=True))
+    refs = found.subquery()
     total = await session.scalar(select(func.count()).select_from(refs))
-    found = _summaries(refs).subquery()
-    query = select(found).order_by(found.c.senders.desc(), found.c.received.desc(), found.c.ref)
-    rows = await session.execute(query.offset(page.offset).limit(page.page_size))
+    # Only what decides the order is worked out for all of them.
+    shown = (
+        select(refs)
+        .order_by(refs.c.senders.desc(), refs.c.received.desc(), refs.c.ref)
+        .offset(page.offset)
+        .limit(page.page_size)
+        .subquery()
+    )
+    rows = await session.execute(
+        _summaries(shown).order_by(shown.c.senders.desc(), shown.c.received.desc(), shown.c.ref)
+    )
     return Page(
         items=[_summary(row) for row in rows],
         total=total or 0,
@@ -47,8 +66,12 @@ async def list_accounts(
 
 async def get_account(session: AsyncSession, account_ref: str) -> AccountDetail:
     await _require_account(session, account_ref)
-    refs = select(literal(account_ref).label("ref")).subquery()
-    row = (await session.execute(_summaries(refs, only=account_ref))).one()
+    account = (
+        select(literal(account_ref).label("ref"), *RECEIVED)
+        .where(Transfer.payee_ref == account_ref, RECENT)
+        .subquery()
+    )
+    row = (await session.execute(_summaries(account))).one()
     reviews = await session.execute(
         select(AccountReview, User.email)
         .join(User, User.id == AccountReview.reviewed_by)
@@ -151,15 +174,26 @@ async def _require_account(session: AsyncSession, account_ref: str) -> None:
         raise AccountNotFoundError
 
 
-def _refs(show: AccountFilter) -> Subquery:
-    """The IDs of the accounts to list, in a column called ref."""
+def _received(show: AccountFilter) -> Select[*tuple[Any, ...]]:
+    """The accounts to list, each with what it received in the last 24 hours."""
+    received = (
+        select(Transfer.payee_ref.label("ref"), *RECEIVED)
+        .where(RECENT)
+        .group_by(Transfer.payee_ref)
+    )
     if show == AccountFilter.ACTIVE:
-        return (
-            select(Transfer.payee_ref.label("ref"))
-            .where(Transfer.moved_at > func.now() - WINDOW)
-            .distinct()
-            .subquery()
-        )
+        return received
+    refs = _refs(show)
+    totals = received.subquery()
+    return select(
+        refs.c.ref,
+        func.coalesce(totals.c.senders, 0).label("senders"),
+        func.coalesce(totals.c.received, 0).label("received"),
+    ).outerjoin_from(refs, totals, totals.c.ref == refs.c.ref)
+
+
+def _refs(show: AccountFilter) -> Subquery:
+    """The IDs of the accounts to list, in a column called ref. Not for active ones."""
     if show == AccountFilter.ALL:
         return union(
             select(Customer.external_ref.label("ref")),
@@ -171,46 +205,22 @@ def _refs(show: AccountFilter) -> Subquery:
     return select(verdicts.c.ref).where(verdicts.c.verdict == AccountVerdict(show)).subquery()
 
 
-def _summaries(refs: Subquery, only: str | None = None) -> Select[*tuple[Any, ...]]:
-    """Each account's last 24 hours. `only` keeps the totals to one account, for speed."""
-    recent = Transfer.moved_at > func.now() - WINDOW
-    # Grouped by sender first, so each person counts once.
-    paid_in = select(
-        Transfer.payee_ref.label("ref"), func.sum(Transfer.amount_paise).label("amount")
-    ).where(recent)
-    paid_out = select(
-        Transfer.payer_ref.label("ref"), func.sum(Transfer.amount_paise).label("amount")
-    ).where(recent)
-    if only:
-        paid_in = paid_in.where(Transfer.payee_ref == only)
-        paid_out = paid_out.where(Transfer.payer_ref == only)
-    by_sender = paid_in.group_by(Transfer.payee_ref, Transfer.payer_ref).subquery()
-    received = (
-        select(
-            by_sender.c.ref,
-            func.count().label("senders"),
-            func.sum(by_sender.c.amount).label("amount"),
-        )
-        .group_by(by_sender.c.ref)
-        .subquery()
+def _summaries(accounts: Subquery) -> Select[*tuple[Any, ...]]:
+    """Adds the rest to accounts that already have what they received. Meant for a few of them."""
+    sent = select(func.coalesce(func.sum(Transfer.amount_paise), 0)).where(
+        Transfer.payer_ref == accounts.c.ref, RECENT
     )
-    sent = paid_out.group_by(Transfer.payer_ref).subquery()
     verdicts = _current_verdicts()
     stopped = _stopped()
     return (
         select(
-            refs.c.ref,
+            accounts,
+            sent.scalar_subquery().label("sent"),
             verdicts.c.verdict,
             stopped.c.ref.is_not(None).label("stopped"),
-            func.coalesce(received.c.senders, 0).label("senders"),
-            func.coalesce(received.c.amount, 0).label("received"),
-            func.coalesce(sent.c.amount, 0).label("sent"),
         )
-        .select_from(refs)
-        .outerjoin(received, received.c.ref == refs.c.ref)
-        .outerjoin(sent, sent.c.ref == refs.c.ref)
-        .outerjoin(verdicts, verdicts.c.ref == refs.c.ref)
-        .outerjoin(stopped, stopped.c.ref == refs.c.ref)
+        .outerjoin(verdicts, verdicts.c.ref == accounts.c.ref)
+        .outerjoin(stopped, stopped.c.ref == accounts.c.ref)
     )
 
 

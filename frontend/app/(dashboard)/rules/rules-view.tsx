@@ -2,10 +2,10 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
-import Link from "next/link";
 
 import { OutcomeBadge } from "@/components/badges";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { Link } from "@/components/link";
 import { PageHeader } from "@/components/page-header";
 import { Message, QueryView } from "@/components/query-view";
 import { Button } from "@/components/ui/button";

@@ -1,7 +1,6 @@
 "use client";
 
 import { Search } from "lucide-react";
-import Link from "next/link";
 
 import {
   ExtraCheckBadge,
@@ -10,6 +9,7 @@ import {
 } from "@/components/badges";
 import { DateTime } from "@/components/date-time";
 import { FilterSelect } from "@/components/filter-select";
+import { Link } from "@/components/link";
 import { PageHeader } from "@/components/page-header";
 import { PagedTable } from "@/components/paged-table";
 import { QueryView } from "@/components/query-view";

@@ -1,10 +1,11 @@
 from datetime import timedelta
-from typing import Any
+from typing import Any, NamedTuple
 from uuid import UUID
 
 from fastapi import Request
 from sqlalchemy import DateTime, Select, String, Uuid, bindparam, exists, func, or_, select, true
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
+from sqlalchemy.sql.functions import Function
 
 from app.models import (
     AccountReview,
@@ -16,7 +17,8 @@ from app.models import (
     Transfer,
     User,
 )
-from app.models.enums import AccountVerdict, CheckResult, Outcome
+from app.models.enums import AccountVerdict, CheckResult, EventType, Outcome
+from app.rules.engine import enabled_rules
 from app.rules.fields import Facts, FieldName
 from app.schemas.accounts import AccountReviewResponse
 from app.services import audit
@@ -139,15 +141,19 @@ def checks_not_passed(customer_id: Any, since: Any) -> Select[int]:
     )
 
 
-def _about_accounts(
-    customer_id: Any, payer: Any, payee: Any, since: Any, history_start: Any
-) -> Select[*tuple[Any, ...]]:
+def count_senders() -> Function[int]:
+    """How many people the payments in a query came from."""
     # Counting 64-bit hashes takes half as long as counting the IDs themselves, which matters for
     # a busy shop. The chance that two of 50,000 IDs share a hash is about 1 in 10 billion.
-    sender = func.hashtextextended(Transfer.payer_ref, 0)
+    return func.count(func.hashtextextended(Transfer.payer_ref, 0).distinct())
+
+
+def _about_payment(
+    customer_id: Any, payer: Any, payee: Any, since: Any, history_start: Any
+) -> Select[*tuple[Any, ...]]:
     received = (
         select(
-            func.count(sender.distinct()).label("senders"),
+            count_senders().label("senders"),
             func.coalesce(func.sum(Transfer.amount_paise), 0).label("amount"),
         )
         .where(Transfer.payee_ref == payer, Transfer.moved_at > since)
@@ -171,11 +177,13 @@ def _about_accounts(
         sent_to_new_payees(payer, since).label("sent_to_new_payees"),
         usual.c.payments.label("earlier_payments"),
         usual.c.largest.label("largest_payment"),
+        # Has nothing to do with accounts, but asking for it separately would take another trip.
+        enabled_rules(EventType.PAYMENT).scalar_subquery().label("rules"),
     ).select_from(received.join(sent, true()).join(usual, true()))
 
 
 # Built once, because building it again for every payment takes noticeable time.
-ABOUT_ACCOUNTS = _about_accounts(
+ABOUT_PAYMENT = _about_payment(
     bindparam("customer_id", type_=Uuid),
     bindparam("payer", type_=String),
     bindparam("payee", type_=String),
@@ -184,17 +192,24 @@ ABOUT_ACCOUNTS = _about_accounts(
 )
 
 
-async def look_up_accounts(
-    session: AsyncSession, event: Event, payer_ref: str
-) -> tuple[Facts, bool]:
+class PaymentLookup(NamedTuple):
+    facts: Facts
+    # The payer's payments are stopped. Not a fact for rules.
+    stopped: bool
+    rules: str
+
+
+async def look_up_payment(
+    connection: AsyncConnection, event: Event, payer_ref: str
+) -> PaymentLookup:
     """How money has flowed through the payer's account, and what staff decided about it.
 
-    Also how this payment compares with what is usual for the payer, and how their extra checks
-    ended. And whether the payer's payments are stopped, which isn't a fact for rules.
+    Also how this payment compares with what is usual for the payer, how their extra checks ended,
+    and the rules to check it with.
     """
     row = (
-        await session.execute(
-            ABOUT_ACCOUNTS,
+        await connection.execute(
+            ABOUT_PAYMENT,
             {
                 "customer_id": event.customer_id,
                 "payer": payer_ref,
@@ -227,7 +242,7 @@ async def look_up_accounts(
         FieldName.EARLIER_PAYMENTS_90D: row.earlier_payments,
         FieldName.CHECKS_NOT_PASSED_24H: row.checks_not_passed,
     }
-    return facts, bool(row.stopped)
+    return PaymentLookup(facts, bool(row.stopped), row.rules)
 
 
 def percent(part: int, whole: int) -> float:
@@ -240,38 +255,27 @@ def times(part: int, whole: int) -> float:
     return part * 10 // whole / 10 if whole else 0
 
 
-def record_transfer(
-    session: AsyncSession, decision: Decision, event: Event, payer_ref: str
-) -> None:
-    """Note that an allowed or challenged payment moved money."""
-    if Outcome(decision.outcome) in MONEY_MOVES:
-        _add_transfer(session, decision, event, payer_ref, event.received_at)
-
-
 async def record_approved_transfer(session: AsyncSession, decision_id: UUID) -> None:
-    """Note that a held or blocked payment goes ahead now that staff approved it."""
-    decision, event, payer_ref = (
+    """Note that a held or blocked payment goes ahead now that staff approved it.
+
+    For allowed and challenged ones, see SAVE_DECISION in decisions.py.
+    """
+    event, payer_ref = (
         await session.execute(
-            select(Decision, Event, Customer.external_ref)
-            .join(Event, Event.id == Decision.event_id)
+            select(Event, Customer.external_ref)
+            .join(Decision, Decision.event_id == Event.id)
             .join(Customer, Customer.id == Event.customer_id)
             .where(Decision.id == decision_id)
         )
     ).one()
-    _add_transfer(session, decision, event, payer_ref, func.now())
-
-
-def _add_transfer(
-    session: AsyncSession, decision: Decision, event: Event, payer_ref: str, moved_at: Any
-) -> None:
     if event.payee_ref == payer_ref:
         return  # Paying yourself moves nothing.
     session.add(
         Transfer(
-            decision_id=decision.id,
+            decision_id=decision_id,
             payer_ref=payer_ref,
             payee_ref=event.payee_ref,
             amount_paise=event.amount_paise,
-            moved_at=moved_at,
+            moved_at=func.now(),
         )
     )

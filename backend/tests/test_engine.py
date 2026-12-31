@@ -5,9 +5,8 @@ import pytest
 from pydantic import ValidationError
 
 from app.core.money import format_rupees
-from app.models import Rule
 from app.rules.conditions import ConditionGroup
-from app.rules.engine import evaluate
+from app.rules.engine import EnabledRule, evaluate
 from app.rules.fields import Facts, FieldName
 
 FACTS: Facts = {
@@ -23,10 +22,9 @@ def condition(field: str = "payments_10m", op: str = "gte", value: object = 3) -
     return {"field": field, "op": op, "value": value}
 
 
-def rule(outcome: str, name: str = "Rule", **group: Any) -> Rule:
-    return Rule(
-        id=uuid4(), name=name, version=1, outcome=outcome, condition=group or {"all": [condition()]}
-    )
+def rule(outcome: str, name: str = "Rule", **group: Any) -> EnabledRule:
+    content = {"name": name, "outcome": outcome, "condition": group or {"all": [condition()]}}
+    return EnabledRule.model_validate({"id": str(uuid4()), "version": 1, **content})
 
 
 @pytest.mark.parametrize(

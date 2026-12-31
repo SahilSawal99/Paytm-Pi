@@ -1,8 +1,7 @@
-import Link from "next/link";
-
 import { OutcomeBadge, VerdictBadge } from "@/components/badges";
 import { DateTime } from "@/components/date-time";
 import { ExtraCheck } from "@/components/extra-check";
+import { Link } from "@/components/link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { UsualPayments } from "@/components/usual-payments";
 import { accountPath, formatPaise, formatValue } from "@/lib/format";

@@ -1,9 +1,8 @@
 "use client";
 
-import Link from "next/link";
-
 import { OutcomeBadge } from "@/components/badges";
 import { FilterSelect } from "@/components/filter-select";
+import { Link } from "@/components/link";
 import { PageHeader } from "@/components/page-header";
 import { Message, QueryView } from "@/components/query-view";
 import { Stat } from "@/components/stat";

@@ -1,9 +1,8 @@
 "use client";
 
-import Link from "next/link";
-
 import { PaymentsStoppedBadge, VerdictBadge } from "@/components/badges";
 import { DateTime } from "@/components/date-time";
+import { Link } from "@/components/link";
 import { PageHeader } from "@/components/page-header";
 import { QueryView } from "@/components/query-view";
 import { Stat } from "@/components/stat";

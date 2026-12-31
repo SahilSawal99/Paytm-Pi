@@ -471,13 +471,13 @@ Results on a laptop with other apps open. The target is 99% of decisions in unde
 
 | Payments | Half took under | 99% took under |
 | --- | --- | --- |
-| Ordinary, one at a time | 5.0 ms | 8.4 ms |
-| Ordinary, 10 at once | 17.7 ms | 41.2 ms |
-| Customers paying the busy shop | 4.9 ms | 7.3 ms |
-| The busy shop paying a supplier | 19.0 ms | 25.3 ms |
+| Ordinary, one at a time | 3.2 ms | 5.8 ms |
+| Ordinary, 10 at once | 9.8 ms | 26.4 ms |
+| Customers paying the busy shop | 3.3 ms | 5.2 ms |
+| The busy shop paying a supplier | 13.5 ms | 18.5 ms |
 
 These are the middle of three runs. The 99% figures depend on what else the computer is doing:
-10 at once was usually between 27 and 45 ms, but reached 76 ms while a browser was busy.
+10 at once was between 26 and 29 ms, and takes longer while something else is busy, like a browser.
 A payment by an account takes longer the more payments that account received in the last 24
 hours, because they are added up each time.
 

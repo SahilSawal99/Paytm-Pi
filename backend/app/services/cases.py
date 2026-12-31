@@ -28,26 +28,31 @@ class CaseAlreadyResolvedError(Exception):
 async def list_cases(
     session: AsyncSession, page: PageParams, *, status: CaseStatus | None, outcome: Outcome | None
 ) -> Page[CaseSummary]:
-    query = (
-        select(Case, Decision, Event.amount_paise, Customer.external_ref, User.email)
-        .join(Decision, Decision.id == Case.decision_id)
-        .join(Event, Event.id == Decision.event_id)
-        .join(Customer, Customer.id == Event.customer_id)
-        .outerjoin(User, User.id == Case.resolved_by)
-    )
+    # Which ones to show, joining only what the filters need, as in list_transactions.
+    found = select(Case.id)
     if status:
-        query = query.where(Case.status == status)
+        found = found.where(Case.status == status)
     if outcome:
-        query = query.where(Decision.outcome == outcome)
-
-    total = await session.scalar(query.with_only_columns(func.count(), maintain_column_froms=True))
+        found = found.join(Decision, Decision.id == Case.decision_id).where(
+            Decision.outcome == outcome
+        )
+    total = await session.scalar(found.with_only_columns(func.count(), maintain_column_froms=True))
     # Open cases: longest wait first. Otherwise: newest first.
     order = (
         (Case.created_at.asc(), Case.id.asc())
         if status == CaseStatus.OPEN
         else (Case.created_at.desc(), Case.id.desc())
     )
-    rows = await session.execute(query.order_by(*order).offset(page.offset).limit(page.page_size))
+    shown = found.order_by(*order).offset(page.offset).limit(page.page_size).subquery()
+    rows = await session.execute(
+        select(Case, Decision, Event.amount_paise, Customer.external_ref, User.email)
+        .join(shown, shown.c.id == Case.id)
+        .join(Decision, Decision.id == Case.decision_id)
+        .join(Event, Event.id == Decision.event_id)
+        .join(Customer, Customer.id == Event.customer_id)
+        .outerjoin(User, User.id == Case.resolved_by)
+        .order_by(*order)
+    )
     return Page(
         items=[
             CaseSummary(

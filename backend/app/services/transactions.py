@@ -53,43 +53,48 @@ async def list_transactions(
     customer: str | None,
     time_range: TimeRange,
 ) -> Page[TransactionSummary]:
-    query = (
-        select(
-            Decision,
-            Event,
-            Customer.external_ref,
-            Device.external_ref,
-            # Looked up row by row, so the first pages need only a few lookups.
-            latest_verdict(Decision.id),
-            ExtraCheck,
-        )
-        .join(Event, Event.id == Decision.event_id)
-        .join(Customer, Customer.id == Event.customer_id)
-        .join(Device, Device.id == Event.device_id)
-        .outerjoin(ExtraCheck, ExtraCheck.decision_id == Decision.id)
-    )
+    # Which ones to show. Joins only what the filters need, because this goes through all of them,
+    # and the page asks again every few seconds.
+    found = select(Decision.id)
+    if type or check or customer:
+        found = found.join(Event, Event.id == Decision.event_id)
     if type:
-        query = query.where(Event.type == type)
+        found = found.where(Event.type == type)
     if outcome:
-        query = query.where(Decision.outcome == outcome)
+        found = found.where(Decision.outcome == outcome)
     if verdict:
-        query = query.where(
+        found = found.where(
             Decision.id.in_(
                 select(LATEST_VERDICTS.c.decision_id).where(LATEST_VERDICTS.c.verdict == verdict)
             )
         )
     if check:
-        query = query.where(CHECK_ENDED[check])
+        found = found.where(CHECK_ENDED[check])
     if customer:
-        query = query.where(Customer.external_ref.startswith(customer, autoescape=True))
+        found = found.join(Customer, Customer.id == Event.customer_id).where(
+            Customer.external_ref.startswith(customer, autoescape=True)
+        )
     if time_range.length:
-        query = query.where(Decision.created_at > func.now() - time_range.length)
+        found = found.where(Decision.created_at > func.now() - time_range.length)
+    total = await session.scalar(found.with_only_columns(func.count(), maintain_column_froms=True))
 
-    total = await session.scalar(query.with_only_columns(func.count(), maintain_column_froms=True))
+    newest_first = (Decision.created_at.desc(), Decision.id.desc())
+    shown = found.order_by(*newest_first).offset(page.offset).limit(page.page_size).subquery()
     rows = await session.execute(
-        query.order_by(Decision.created_at.desc(), Decision.id.desc())
-        .offset(page.offset)
-        .limit(page.page_size)
+        select(
+            Decision,
+            Event,
+            Customer.external_ref,
+            Device.external_ref,
+            latest_verdict(Decision.id),
+            ExtraCheck,
+        )
+        .join(shown, shown.c.id == Decision.id)
+        .join(Event, Event.id == Decision.event_id)
+        .join(Customer, Customer.id == Event.customer_id)
+        .join(Device, Device.id == Event.device_id)
+        .outerjoin(ExtraCheck, ExtraCheck.decision_id == Decision.id)
+        .order_by(*newest_first)
     )
     return Page(
         items=[

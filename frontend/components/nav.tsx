@@ -42,6 +42,9 @@ export function Nav({ role, className }: { role: Role; className?: string }) {
             <Link
               key={href}
               href={href}
+              // The whole page in advance. Without this, the first click shows grey bars, and
+              // React keeps those on screen for at least 0.3 seconds.
+              prefetch
               aria-current={active ? "page" : undefined}
               className={cn(
                 "flex items-center gap-2 rounded-lg px-3 py-2 text-sm whitespace-nowrap outline-none hover:bg-sidebar-accent focus-visible:ring-3 focus-visible:ring-sidebar-ring",

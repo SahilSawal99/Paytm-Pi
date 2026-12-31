@@ -1,12 +1,11 @@
 "use client";
 
-import Link from "next/link";
-
 import {
   CaseStatusBadge,
   OutcomeBadge,
   VerdictBadge,
 } from "@/components/badges";
+import { Link } from "@/components/link";
 import { PageHeader } from "@/components/page-header";
 import { QueryView } from "@/components/query-view";
 import {

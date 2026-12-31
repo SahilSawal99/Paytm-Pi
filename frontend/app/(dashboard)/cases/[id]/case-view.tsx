@@ -2,11 +2,11 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { OctagonPause } from "lucide-react";
-import Link from "next/link";
 
 import { CaseStatusBadge, OutcomeBadge } from "@/components/badges";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { DateTime } from "@/components/date-time";
+import { Link } from "@/components/link";
 import { PageHeader } from "@/components/page-header";
 import { QueryView } from "@/components/query-view";
 import {

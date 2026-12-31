@@ -1,12 +1,12 @@
 "use client";
 
 import { ArrowRight, FlaskConical } from "lucide-react";
-import Link from "next/link";
 import { useState } from "react";
 
 import { OutcomeBadge } from "@/components/badges";
 import { DateTime } from "@/components/date-time";
 import { FilterSelect } from "@/components/filter-select";
+import { Link } from "@/components/link";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {

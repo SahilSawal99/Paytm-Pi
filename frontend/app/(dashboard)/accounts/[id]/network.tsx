@@ -1,12 +1,12 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import Link from "next/link";
 import { useState, useSyncExternalStore } from "react";
 
 import { VerdictBadge } from "@/components/badges";
 import { DateTime } from "@/components/date-time";
 import { FilterSelect } from "@/components/filter-select";
+import { Link } from "@/components/link";
 import { QueryView } from "@/components/query-view";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";

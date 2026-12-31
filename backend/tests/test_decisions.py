@@ -299,6 +299,26 @@ async def test_disabled_rule_has_no_effect(sender: Sender) -> None:
 
 
 @redis_only
+async def test_a_changed_rule_counts_from_the_next_event(sender: Sender) -> None:
+    """Even without a new version, as after restoring a backup."""
+
+    async def set_limit(rupees: int) -> None:
+        condition = {"all": [{"field": "amount_paise", "op": "gte", "value": rupees * RUPEE}]}
+        async with AsyncSession(sender.app.state.engine) as session, session.begin():
+            await session.execute(
+                update(Rule).where(Rule.name == "High amount").values(condition=condition)
+            )
+
+    assert await sender.outcome(amount_paise=9_000 * RUPEE) == ("allow", [])
+    await set_limit(9_000)
+    try:
+        assert await sender.outcome(amount_paise=9_000 * RUPEE) == ("challenge", ["High amount"])
+    finally:
+        await set_limit(50_000)
+    assert await sender.outcome(amount_paise=9_000 * RUPEE) == ("allow", [])
+
+
+@redis_only
 async def test_decision_keeps_the_facts_and_rule_version_it_used(sender: Sender) -> None:
     body = (await sender.send(amount_paise=20_000 * RUPEE, ip="203.0.113.7")).json()
     async with AsyncSession(sender.app.state.engine) as session:

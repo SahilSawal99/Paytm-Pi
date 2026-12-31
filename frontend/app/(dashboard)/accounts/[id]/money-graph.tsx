@@ -12,10 +12,10 @@ import {
   Position,
   ReactFlow,
 } from "@xyflow/react";
-import Link from "next/link";
 import { useMemo } from "react";
 
 import { VERDICT_STYLES } from "@/components/badges";
+import { Link } from "@/components/link";
 import { accountPath, formatNumber, formatPaise } from "@/lib/format";
 import { ACCOUNT_VERDICTS } from "@/lib/labels";
 import type { AccountLink, AccountNetwork, AccountVerdict } from "@/lib/types";
