@@ -1,10 +1,17 @@
-import { formatDateTime } from "@/lib/format";
+import { formatDateTime, formatTime } from "@/lib/format";
 
 /** Local time, with the exact UTC time on hover. */
-export function DateTime({ value }: { value: string }) {
+export function DateTime({
+  value,
+  timeOnly,
+}: {
+  value: string;
+  /** Only for less than a day away, or it isn't clear which day it is. */
+  timeOnly?: boolean;
+}) {
   return (
     <time dateTime={value} title={value} className="whitespace-nowrap">
-      {formatDateTime(value)}
+      {timeOnly ? formatTime(value) : formatDateTime(value)}
     </time>
   );
 }

@@ -22,16 +22,19 @@ import { CASE_STATUSES } from "@/lib/labels";
 import type { CaseDetail } from "@/lib/types";
 import { useApi } from "@/lib/use-api";
 
+import { CaseHolder } from "./case-holder";
 import { CaseNotes } from "./case-notes";
 
 const STOPPED_NOTICE = "payments-stopped";
+const HOLDER_NOTICE = "case-holder";
 
-export function CaseView({ id }: { id: string }) {
+export function CaseView({ id, me }: { id: string; me: string | undefined }) {
   const queryClient = useQueryClient();
   const query = useApi<CaseDetail>(`/cases/${encodeURIComponent(id)}`, {
     live: true,
   });
   const item = query.data;
+  const theirs = Boolean(item?.taken_by) && item?.taken_by !== me;
 
   async function resolve(action: "approve" | "reject") {
     try {
@@ -70,7 +73,12 @@ export function CaseView({ id }: { id: string }) {
           <div className="flex gap-3">
             <ConfirmDialog
               trigger={
-                <Button size="lg" variant="outline">
+                <Button
+                  size="lg"
+                  variant="outline"
+                  disabled={theirs}
+                  aria-describedby={theirs ? HOLDER_NOTICE : undefined}
+                >
                   Reject
                 </Button>
               }
@@ -83,9 +91,13 @@ export function CaseView({ id }: { id: string }) {
               trigger={
                 <Button
                   size="lg"
-                  disabled={item.payments_stopped}
+                  disabled={theirs || item.payments_stopped}
                   aria-describedby={
-                    item.payments_stopped ? STOPPED_NOTICE : undefined
+                    theirs
+                      ? HOLDER_NOTICE
+                      : item.payments_stopped
+                        ? STOPPED_NOTICE
+                        : undefined
                   }
                 >
                   Approve
@@ -106,6 +118,9 @@ export function CaseView({ id }: { id: string }) {
       <QueryView query={query} notFound="This case doesn't exist.">
         {(data) => (
           <div className="space-y-4">
+            {data.status === "open" && (
+              <CaseHolder item={data} me={me} noticeId={HOLDER_NOTICE} />
+            )}
             {data.status === "open" && data.payments_stopped && (
               <Alert role="status">
                 <OctagonPause aria-hidden="true" />

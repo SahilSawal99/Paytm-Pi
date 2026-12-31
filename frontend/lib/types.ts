@@ -184,6 +184,8 @@ export type CaseSummary = {
   created_at: string;
   resolved_by: string | null;
   resolved_at: string | null;
+  /** Who is working on it now. */
+  taken_by: string | null;
 };
 
 export type CaseDetail = {
@@ -192,6 +194,9 @@ export type CaseDetail = {
   created_at: string;
   resolved_by: string | null;
   resolved_at: string | null;
+  /** Who is working on it now, and when it is free again unless they add a note. */
+  taken_by: string | null;
+  taken_until: string | null;
   transaction: TransactionDetail;
   /** The customer's payments are stopped now, so this one can't be approved. */
   payments_stopped: boolean;

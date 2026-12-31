@@ -87,6 +87,15 @@ export function describeEntry({
       return { text: `Approved payment: ${payment()}`, ...caseLink };
     case "case.rejected":
       return { text: `Rejected payment: ${payment()}`, ...caseLink };
+    case "case.taken":
+      return { text: `Took a case: ${payment()}`, ...caseLink };
+    case "case.taken_over":
+      return {
+        text: `Took over a case from ${details.from}: ${payment()}`,
+        ...caseLink,
+      };
+    case "case.given_back":
+      return { text: `Gave back a case: ${payment()}`, ...caseLink };
     case "case.note_added":
       return { text: "Added a note to a case", ...caseLink };
     case "account.marked_mule":

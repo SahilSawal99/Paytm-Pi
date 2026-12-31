@@ -14,6 +14,7 @@ const dateTime = new Intl.DateTimeFormat("en-IN", {
   dateStyle: "medium",
   timeStyle: "medium",
 });
+const time = new Intl.DateTimeFormat("en-IN", { timeStyle: "short" });
 
 export const formatPaise = (paise: number) => rupees.format(paise / 100);
 export const formatNumber = (value: number) => number.format(value);
@@ -37,6 +38,7 @@ export const formatMilliseconds = (value: number | null) =>
 
 /** In the reader's own time zone. */
 export const formatDateTime = (iso: string) => dateTime.format(new Date(iso));
+export const formatTime = (iso: string) => time.format(new Date(iso));
 
 export function formatValue(value: number, unit: Unit): string {
   if (unit === "paise") return formatPaise(value);

@@ -16,15 +16,23 @@ import { useUrlFilters, withQuery } from "@/lib/use-url-filters";
 
 const STATUS_OPTIONS = { ...CASE_STATUSES, all: "All cases" };
 const OUTCOME_OPTIONS = { hold: OUTCOMES.hold, block: OUTCOMES.block };
+const TAKEN_OPTIONS = { me: "Mine", nobody: "Not taken" };
 
-export function CasesView() {
+export function CasesView({ me }: { me: string | undefined }) {
   const filters = useUrlFilters();
   const status = filters.get("status") || "open";
   const outcome = filters.get("outcome");
+  // Nobody is working on a closed case any more.
+  const taken = status === "open" ? filters.get("taken") : "";
+  const showHolder = status === "open" || status === "all";
+  // Colleagues' addresses all end the same way. The case's own page shows the whole one.
+  const nameOf = (holder: string, you: string) =>
+    holder === me ? you : holder.split("@")[0];
   const query = useApi<Page<CaseSummary>>(
     withQuery("/cases", {
       status: status === "all" ? "" : status,
       outcome,
+      taken,
       page: filters.get("page"),
     }),
     { live: true, list: true },
@@ -40,7 +48,7 @@ export function CasesView() {
         <FilterSelect
           label="Status"
           value={status}
-          onChange={(value) => filters.update({ status: value })}
+          onChange={(value) => filters.update({ status: value, taken: "" })}
           options={STATUS_OPTIONS}
         />
         <FilterSelect
@@ -50,6 +58,15 @@ export function CasesView() {
           options={OUTCOME_OPTIONS}
           all="Hold and block"
         />
+        {status === "open" && (
+          <FilterSelect
+            label="Show"
+            value={taken}
+            onChange={(value) => filters.update({ taken: value })}
+            options={TAKEN_OPTIONS}
+            all="Everyone's"
+          />
+        )}
       </div>
       <QueryView query={query}>
         {(data) => (
@@ -57,10 +74,17 @@ export function CasesView() {
             data={data}
             onPage={(page) => filters.update({ page: String(page) })}
             empty={
-              status === "open" && !outcome ? (
-                <p>No open cases. Everything has been reviewed.</p>
-              ) : (
+              status !== "open" || outcome ? (
                 <p>No cases match these filters.</p>
+              ) : taken === "me" ? (
+                <p>
+                  You don&apos;t have any cases. To take one, open it and choose
+                  “Take this case”.
+                </p>
+              ) : taken === "nobody" ? (
+                <p>There are no open cases left to take.</p>
+              ) : (
+                <p>No open cases. Everything has been reviewed.</p>
               )
             }
             header={
@@ -71,6 +95,9 @@ export function CasesView() {
                 <TableHead>Decision</TableHead>
                 <TableHead>Rule</TableHead>
                 <TableHead>Status</TableHead>
+                {showHolder && (
+                  <TableHead className="max-xl:hidden">Taken by</TableHead>
+                )}
               </TableRow>
             }
             row={(item) => (
@@ -86,6 +113,12 @@ export function CasesView() {
                   >
                     {item.customer_id}
                   </Link>
+                  {/* Where the column for this doesn't fit. */}
+                  {item.taken_by && (
+                    <p className="truncate text-muted-foreground xl:hidden">
+                      Taken by {nameOf(item.taken_by, "you")}
+                    </p>
+                  )}
                 </TableCell>
                 <TableCell className="text-right tabular-nums">
                   {formatPaise(item.amount_paise)}
@@ -99,6 +132,11 @@ export function CasesView() {
                 <TableCell>
                   <CaseStatusBadge status={item.status} />
                 </TableCell>
+                {showHolder && (
+                  <TableCell className="max-w-30 truncate max-xl:hidden">
+                    {item.taken_by ? nameOf(item.taken_by, "You") : "–"}
+                  </TableCell>
+                )}
               </TableRow>
             )}
           />
