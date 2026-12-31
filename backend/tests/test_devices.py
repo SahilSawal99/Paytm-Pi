@@ -176,6 +176,26 @@ async def test_fraud_that_turns_out_genuine_no_longer_counts(
     assert await outcome(client, device) == CHECKED
 
 
+async def test_verdicts_on_other_payments_change_nothing(
+    client: AsyncClient, analyst: AsyncClient, device: str
+) -> None:
+    """Each payment is judged by its own verdicts, not by the newest one anywhere."""
+    fine = f"dev_{uuid4()}"
+    unrelated, same_device, genuine = [
+        (await pay(client, new_customer(), device_id=used))["decision_id"]
+        for used in (f"dev_{uuid4()}", device, fine)
+    ]
+    await fraud(client, device)
+    for decision_id in (unrelated, same_device):
+        await mark(analyst, decision_id, "genuine")
+        assert await outcome(client, device) == CHECKED
+
+    await report(client, genuine)
+    await mark(analyst, genuine, "genuine")
+    await fraud(client, f"dev_{uuid4()}")
+    assert await outcome(client, fine) == ALLOWED
+
+
 async def test_fraud_counts_for_30_days_from_the_payment(
     app: FastAPI, client: AsyncClient, device: str
 ) -> None:

@@ -17,6 +17,7 @@ from sqlalchemy import (
     select,
 )
 from sqlalchemy.dialects.postgresql import distinct_on
+from sqlalchemy.orm import aliased
 
 from app.models import Decision, Event, ExtraCheck, PaymentReview
 from app.models.enums import CheckResult, EventType, Outcome, PaymentVerdict
@@ -73,10 +74,13 @@ LATEST_VERDICTS = (
 
 def latest_verdict(decision_id: Any) -> ScalarSelect[str]:
     """Looked up payment by payment. For a few, that is faster than joining LATEST_VERDICTS."""
+    # Under another name, because some queries read this table themselves. With the same name, the
+    # ID would be compared with itself, and the newest verdict of all would count for every payment.
+    review = aliased(PaymentReview)
     return (
-        select(PaymentReview.verdict)
-        .where(PaymentReview.decision_id == decision_id)
-        .order_by(PaymentReview.id.desc())
+        select(review.verdict)
+        .where(review.decision_id == decision_id)
+        .order_by(review.id.desc())
         .limit(1)
         .scalar_subquery()
     )
