@@ -21,6 +21,8 @@ from app.models import (
     ExtraCheck,
     PaymentReview,
     PaymentStop,
+    Rule,
+    RuleChange,
     Transfer,
     User,
 )
@@ -298,3 +300,88 @@ async def test_an_old_key_has_an_end(session: AsyncSession, changes: dict[str, A
     session.add(ApiKey(name="replaced", key_hash="a" * 64, **changes))
     with pytest.raises(IntegrityError, match="ck_api_keys_old_key"):
         await session.flush()
+
+
+@pytest.mark.parametrize(
+    ("changes", "constraint"),
+    [
+        ({}, None),
+        ({"status": "unapproved", "applied_version": 2}, None),
+        ({"status": "withdrawn", "closed_at": "now"}, None),
+        ({"decided_by": "other", "maybe_one_person": False}, "decided"),
+        ({"status": "maybe", "closed_at": "now"}, "status"),
+        ({"status": "approved", "applied_version": 2, "closed_at": "now"}, "decided"),
+        ({"status": "withdrawn"}, "closed"),
+        ({"closed_at": "now"}, "closed"),
+        ({"applied_version": 2}, "applied"),
+        ({"status": "unapproved"}, "applied"),
+        ({"note": "No"}, "note"),
+        ({"maybe_one_person": True}, "maybe_one_person"),
+    ],
+)
+async def test_invalid_rule_change_is_rejected(
+    session: AsyncSession, changes: dict[str, Any], constraint: str | None
+) -> None:
+    rule, asker, other = await rule_and_admins(session)
+    values = {"decided_by": other.id, "closed_at": datetime.now(UTC)}
+    changes = {
+        name: values[name] if value in ("now", "other") else value
+        for name, value in changes.items()
+    }
+    session.add(rule_change(rule, asker, **changes))
+    if constraint is None:
+        await session.flush()
+    else:
+        with pytest.raises(IntegrityError, match=f"ck_rule_changes_{constraint}"):
+            await session.flush()
+
+
+async def test_nobody_can_approve_their_own_rule_change(session: AsyncSession) -> None:
+    rule, asker, other = await rule_and_admins(session)
+    approved = {
+        "status": "approved",
+        "closed_at": datetime.now(UTC),
+        "maybe_one_person": False,
+    }
+    session.add(rule_change(rule, asker, decided_by=other.id, applied_version=2, **approved))
+    await session.flush()
+    session.add(rule_change(rule, asker, decided_by=asker.id, applied_version=3, **approved))
+    with pytest.raises(IntegrityError, match="another_admin"):
+        await session.flush()
+
+
+async def test_only_one_change_to_a_rule_waits(session: AsyncSession) -> None:
+    rule, asker, other = await rule_and_admins(session)
+    session.add_all([rule_change(rule, asker), rule_change(rule, other)])
+    with pytest.raises(IntegrityError, match="uq_rule_changes_waiting"):
+        await session.flush()
+
+
+async def rule_and_admins(session: AsyncSession) -> tuple[Rule, User, User]:
+    rule = Rule(
+        name="Schema test",
+        category="mule_account",
+        event_type="payment",
+        condition={"all": []},
+        outcome="hold",
+    )
+    asker, other = (
+        User(email=f"{name}@example.com", password_hash="unused", role="admin")  # noqa: S106
+        for name in ("schema-asker", "schema-other")
+    )
+    session.add_all([rule, asker, other])
+    await session.flush()
+    return rule, asker, other
+
+
+def rule_change(rule: Rule, asker: User, **changes: Any) -> RuleChange:
+    values = {
+        "rule_id": rule.id,
+        "rule_version": 1,
+        "snapshot": {},
+        "reason": "Because",
+        "status": "waiting",
+        "asked_by": asker.id,
+        "applied_first": False,
+    }
+    return RuleChange(**(values | changes))

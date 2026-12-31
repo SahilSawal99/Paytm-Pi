@@ -13,9 +13,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import User
 from app.models.enums import Role
 from app.schemas.staff import TemporaryPassword
-from app.services import audit
+from app.services import audit, rule_changes
 from app.services.admins import begin_change
-from app.services.auth import STAFF_ADDED, STAFF_ENABLED, end_sessions
+from app.services.auth import ROLE_CHANGED, STAFF_ADDED, STAFF_ENABLED, end_sessions
 from app.services.passwords import give_temporary_password, set_temporary_password
 
 
@@ -66,7 +66,9 @@ async def change_role(
     if person.role != role:
         changed = {"before": person.role, "after": role}
         person.role = role
-        _record(session, request, "staff.role_changed", admin, person, **changed)
+        if role != Role.ADMIN:
+            await rule_changes.end_for(session, person.id)
+        _record(session, request, ROLE_CHANGED, admin, person, **changed)
         await session.commit()
     return person
 
@@ -90,6 +92,7 @@ async def disable(
         person.is_active = False
         # Or these would work again if the person is enabled before they run out.
         await end_sessions(session, person.id)
+        await rule_changes.end_for(session, person.id)
         _record(session, request, "staff.disabled", admin, person)
         await session.commit()
     return person

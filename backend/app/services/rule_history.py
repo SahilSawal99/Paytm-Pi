@@ -1,14 +1,15 @@
-"""Every version of a rule, with how the payments that it matched turned out."""
+"""Every version of a rule: who wanted it, why, and how the payments that it matched turned out."""
 
 from typing import Any
 
-from sqlalchemy import Integer, cast, column, func, select
+from sqlalchemy import Integer, and_, cast, column, func, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
-from app.models import Decision, Rule, RuleVersion, User
+from app.models import Decision, Rule, RuleChange, RuleVersion, User
 from app.models.enums import EventType, Outcome
-from app.schemas.rules import RuleVersionResponse
+from app.schemas.rules import RuleApproval, RuleVersionResponse
 from app.services.time_limit import time_limit
 from app.services.verdicts import LATEST_VERDICTS, Truth, truth
 
@@ -22,16 +23,28 @@ async def rule_history(session: AsyncSession, rule: Rule) -> list[RuleVersionRes
 
 
 async def _history(session: AsyncSession, rule: Rule) -> list[RuleVersionResponse]:
+    approver = aliased(User)
     replaced_at = func.lead(RuleVersion.created_at).over(order_by=RuleVersion.version)
     versions = await session.execute(
         select(
             RuleVersion.version,
             RuleVersion.created_at,
             RuleVersion.snapshot,
+            RuleVersion.reason,
+            RuleChange,
             User.email,
+            approver.email.label("approved_by"),
             (func.coalesce(replaced_at, func.now()) - RuleVersion.created_at).label("lasted"),
         )
         .outerjoin(User, User.id == RuleVersion.changed_by)
+        .outerjoin(
+            RuleChange,
+            and_(
+                RuleChange.rule_id == RuleVersion.rule_id,
+                RuleChange.applied_version == RuleVersion.version,
+            ),
+        )
+        .outerjoin(approver, approver.id == RuleChange.decided_by)
         .where(RuleVersion.rule_id == rule.id)
         .order_by(RuleVersion.version)
     )
@@ -49,6 +62,13 @@ async def _history(session: AsyncSession, rule: Rule) -> list[RuleVersionRespons
         seen.append((logic, row.version))
         logic_before = logic
 
+        change = row.RuleChange
+        approval = change and RuleApproval(
+            by=row.approved_by,
+            at=change.closed_at,
+            applied_first=change.applied_first,
+            maybe_one_person=change.maybe_one_person,
+        )
         turned_out = matched.get(row.version, dict.fromkeys(Truth, 0))
         is_payment = row.snapshot["event_type"] == EventType.PAYMENT
         history.append(
@@ -56,6 +76,8 @@ async def _history(session: AsyncSession, rule: Rule) -> list[RuleVersionRespons
                 version=row.version,
                 created_at=row.created_at,
                 changed_by=row.email,
+                reason=row.reason,
+                approval=approval,
                 **row.snapshot,
                 same_as=same_as,
                 on_seconds=int(row.lasted.total_seconds()) if row.snapshot["enabled"] else None,

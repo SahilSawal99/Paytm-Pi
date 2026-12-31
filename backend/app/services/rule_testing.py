@@ -32,6 +32,7 @@ from app.rules.engine import STRENGTH
 from app.schemas.common import PaymentTotal
 from app.schemas.rules import (
     OutcomeChange,
+    RuleReplay,
     RuleTestExample,
     RuleTestRequest,
     RuleTestResponse,
@@ -73,7 +74,10 @@ async def run_rule_test(session: AsyncSession, rule: RuleTestRequest) -> RuleTes
 async def _replay(session: AsyncSession, rule: RuleTestRequest) -> RuleTestResponse:
     matched = func.coalesce(matches_sql(rule.condition), false())
     without_rule = strength_without_rule(rule)
-    after = case((matched, func.greatest(without_rule, STRENGTH[rule.outcome])), else_=without_rule)
+    after = without_rule
+    if rule.enabled:
+        with_rule = func.greatest(without_rule, STRENGTH[rule.outcome])
+        after = case((matched, with_rule), else_=without_rule)
     query = past_events(rule).add_columns(
         Decision.id,
         Decision.created_at,
@@ -198,7 +202,7 @@ def _stops(strength: int, row: Any) -> bool:
     return bool(strength >= STOPS or (strength == CHECKS and row.not_passed))
 
 
-def past_events(rule: RuleTestRequest) -> Select[*tuple[Any, ...]]:
+def past_events(rule: RuleReplay) -> Select[*tuple[Any, ...]]:
     """The events a rule is replayed on, with how each was decided and turned out."""
     query: Select[*tuple[Any, ...]] = (
         select(
@@ -244,7 +248,7 @@ def _strength(outcome: ColumnElement[str] | Any) -> ColumnElement[int]:
     )
 
 
-def strength_without_rule(rule: RuleTestRequest) -> ColumnElement[int]:
+def strength_without_rule(rule: RuleReplay) -> ColumnElement[int]:
     """The strongest of the other rules that matched at the time."""
     if rule.rule_id is None:
         return _strength(Decision.outcome)

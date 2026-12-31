@@ -38,6 +38,8 @@ class Settings(BaseSettings):
     case_take_hours: int = Field(default=2, ge=1, le=24)
     # A held payment that nobody has decided on by then doesn't go ahead. For new ones only.
     case_decide_hours: int = Field(default=24, ge=1, le=168)
+    # Whether another admin has to approve a change to a rule before it counts.
+    rule_approvals: bool = False
     # Where the dashboard is served. Browser writes from anywhere else are refused.
     allowed_origins: list[str] = ["http://localhost:3000", "http://127.0.0.1:3000"]
 

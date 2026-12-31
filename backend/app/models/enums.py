@@ -72,6 +72,19 @@ class PaymentVerdict(StrEnum):
     GENUINE = "genuine"
 
 
+class RuleChangeStatus(StrEnum):
+    """A change that another admin has to approve."""
+
+    WAITING = "waiting"  # the rule is still as it was
+    UNAPPROVED = "unapproved"  # it counts already, but no other admin has looked at it
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    WITHDRAWN = "withdrawn"  # by the person who asked
+    OUTDATED = "outdated"  # the rule was changed in the meantime
+    LEFT = "left"  # the person who asked is no longer an admin
+    EXPIRED = "expired"  # nobody decided in time
+
+
 class AlertKind(StrEnum):
     MANY_STOPPED = "many_stopped"
     KILL_SWITCH = "kill_switch"

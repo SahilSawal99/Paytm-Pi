@@ -87,6 +87,7 @@ class Server:
             "ACME_SERVER": "https://pebble:14000/dir",
             "CASE_TAKE_HOURS": "3",
             "CASE_DECIDE_HOURS": "30",
+            "RULE_APPROVALS": "true",
             "CHECK_FOLDER": str(self.folder),
             "SLACK_WEBHOOK_URL": f"https://hooks.slack.com{webhook}",
             "WEBHOOK_PATH": webhook,
@@ -276,6 +277,18 @@ async def check_api_keys(client: httpx.AsyncClient, report: Report) -> None:
     answer = await client.post(f"/api/api-keys/{key['id']}/replace", headers=ORIGIN, json=body)
     new = answer.json().get("key", "none")
     report("a replaced key is refused at once", not await works(old) and await works(new))
+
+
+async def check_rules(client: httpx.AsyncClient, report: Report) -> None:
+    rule = (await client.get("/api/rules")).json()[0]
+    path = f"/api/rules/{rule['id']}"
+    off = {"enabled": False, "reason": "To try it out"}
+    answer = await client.patch(f"{path}/status", json=off)
+    same = (await client.get(path)).json() == rule
+    works = answer.status_code == 202 and same
+    report("a change to a rule waits for another admin, as the settings say", works, answer.text)
+    [change] = (await client.get("/api/rule-changes")).json()
+    await client.post(f"/api/rule-changes/{change['id']}/withdraw")
 
 
 async def check_decisions(client: httpx.AsyncClient, server: Server, report: Report) -> None:
@@ -689,6 +702,7 @@ async def run_checks(server: Server, report: Report) -> None:
         await check_front_door(client, server, report)
         await check_sign_in(client, server, report)
         await check_api_keys(client, report)
+        await check_rules(client, report)
         await check_decisions(client, server, report)
         await check_alerts(client, server, report)
         await check_held_payment(client, server, report)

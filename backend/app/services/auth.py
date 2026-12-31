@@ -20,6 +20,8 @@ PASSWORD_RESET = "password.reset"  # noqa: S105
 STAFF_ADDED = "staff.added"
 STAFF_ENABLED = "staff.enabled"
 
+ROLE_CHANGED = "staff.role_changed"
+
 # Guesses. Anything else here ends a row of them.
 FAILURES = {LOGIN_FAILED, PASSWORD_REFUSED}
 ATTEMPTS = {

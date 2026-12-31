@@ -4,10 +4,17 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from app.models.enums import EventType, Outcome, RuleCategory
+from app.models.enums import EventType, Outcome, RuleCategory, RuleChangeStatus
+from app.models.rules import MAX_REASON
 from app.rules.conditions import HAS_LIMIT, Condition, ConditionGroup, Operator, Value
 from app.rules.fields import RULE_FIELDS, FieldName, Number, Unit
 from app.schemas.common import PaymentTotal, TimeRange
+
+ONE_LINE = r"^[^\x00-\x1F\x7F]*$"
+Reason = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_REASON, pattern=ONE_LINE),
+]
 
 
 class RuleLogic(BaseModel):
@@ -33,32 +40,44 @@ class RuleContent(RuleLogic):
 
     name: Annotated[
         str,
-        StringConstraints(
-            strip_whitespace=True, min_length=1, max_length=100, pattern=r"^[^\x00-\x1F\x7F]*$"
-        ),
+        StringConstraints(strip_whitespace=True, min_length=1, max_length=100, pattern=ONE_LINE),
     ]
     category: RuleCategory
 
 
-class RuleCreate(RuleContent):
+class ChangeOptions(BaseModel):
+    """How to make a change to a rule."""
+
+    # Needed if another admin has to approve the change.
+    reason: Reason | None = None
+    # Don't wait for that. The change stays marked until another admin has looked at it.
+    apply_now: bool = False
+
+
+class RuleCreate(RuleContent, ChangeOptions):
     enabled: bool = True
 
 
-class RuleUpdate(RuleContent):
+class RuleUpdate(RuleContent, ChangeOptions):
     # The version being edited. Refused if someone else has changed the rule since.
     version: Annotated[int, Field(ge=1)]
 
 
-class RuleStatusUpdate(BaseModel):
+class RuleStatusUpdate(ChangeOptions):
     model_config = ConfigDict(extra="forbid")
 
     enabled: bool
 
 
-class RuleTestRequest(RuleLogic):
+class RuleReplay(RuleLogic):
     # The saved rule this would replace. Leave out for a new rule.
     rule_id: UUID | None = None
     range: TimeRange = TimeRange.WEEK
+
+
+class RuleTestRequest(RuleReplay):
+    # With false, this shows what happens without the saved rule.
+    enabled: bool = True
 
 
 class OutcomeChange(BaseModel):
@@ -107,7 +126,7 @@ class RuleTestResponse(BaseModel):
     examples: list[RuleTestExample]
 
 
-class RuleLimitsRequest(RuleTestRequest):
+class RuleLimitsRequest(RuleReplay):
     """Compare other limits for one of the rule's conditions. The rest of the rule stays."""
 
     # The place of the condition in the rule, starting at 0.
@@ -181,6 +200,19 @@ class RuleResponse(BaseModel):
     updated_at: datetime
 
 
+class RuleApproval(BaseModel):
+    """What came of a change that another admin has to approve."""
+
+    # Their email. Empty while nobody has looked at a change that counts already.
+    by: str | None
+    at: datetime | None
+    # The change counted before anyone had approved it.
+    applied_first: bool
+    # In the 30 days before, one person gave the other their password, or both got theirs from the
+    # same admin. So one person may have used both accounts.
+    maybe_one_person: bool | None
+
+
 class RuleVersionResponse(BaseModel):
     """A rule as it was from one change to the next."""
 
@@ -188,6 +220,9 @@ class RuleVersionResponse(BaseModel):
     created_at: datetime
     # Their email. Empty for the rules that RiskShield started with.
     changed_by: str | None
+    reason: str | None
+    # Empty if the change needed no approval.
+    approval: RuleApproval | None
     name: str
     category: RuleCategory
     event_type: EventType
@@ -206,6 +241,49 @@ class RuleVersionResponse(BaseModel):
     waiting: int | None
 
 
+class RuleSnapshot(BaseModel):
+    """A whole rule at one moment."""
+
+    name: str
+    category: RuleCategory
+    event_type: EventType
+    condition: dict[str, Any]
+    outcome: Outcome
+    enabled: bool
+
+
+class RuleChangeResponse(BaseModel):
+    """A change that another admin has to approve."""
+
+    id: UUID
+    rule_id: UUID
+    status: RuleChangeStatus
+    # Their emails.
+    asked_by: str
+    # You asked, so someone else has to approve it.
+    mine: bool
+    created_at: datetime
+    # Only while it waits.
+    waits_until: datetime | None
+    reason: str
+    before: RuleSnapshot
+    after: RuleSnapshot
+    # The version that the change made, if it counts.
+    applied_version: int | None
+    applied_first: bool
+    decided_by: str | None
+    closed_at: datetime | None
+    # Why it was rejected.
+    note: str | None
+    maybe_one_person: bool | None
+
+
+class RuleChangeRejection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: Reason
+
+
 class RuleFieldResponse(BaseModel):
     name: FieldName
     label: str
@@ -216,3 +294,7 @@ class RuleFieldResponse(BaseModel):
 class RuleFieldsResponse(BaseModel):
     fields: list[RuleFieldResponse]
     operators: list[Operator]
+    # Another admin has to approve changes that affect payments.
+    approvals: bool
+    # How many there are besides you.
+    other_admins: int

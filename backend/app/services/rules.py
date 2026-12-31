@@ -1,13 +1,14 @@
+"""Saving rules and their versions."""
+
 from typing import Any
 from uuid import UUID
 
 from fastapi import Request
-from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Rule, RuleVersion, User
-from app.schemas.rules import RuleContent, RuleCreate, RuleUpdate
+from app.schemas.rules import RuleContent, RuleCreate
 from app.services import audit
 
 
@@ -19,10 +20,6 @@ class RuleNameTakenError(Exception):
     pass
 
 
-class RuleChangedError(Exception):
-    """Someone else saved the rule after this editor opened it."""
-
-
 async def get_rule(session: AsyncSession, rule_id: UUID, *, lock: bool = False) -> Rule:
     rule = await session.get(Rule, rule_id, with_for_update=lock)
     if rule is None:
@@ -32,45 +29,9 @@ async def get_rule(session: AsyncSession, rule_id: UUID, *, lock: bool = False) 
 
 async def add_rule(session: AsyncSession, content: RuleCreate, changed_by: UUID | None) -> Rule:
     """Save a new rule and its first version. changed_by is None for seeded rules."""
-    rule = Rule(**_columns(content), enabled=content.enabled, version=1)
+    rule = Rule(**columns(content), enabled=content.enabled, version=1)
     session.add(rule)
-    await _save_version(session, rule, changed_by)
-    return rule
-
-
-async def create_rule(
-    session: AsyncSession, request: Request, admin: User, content: RuleCreate
-) -> Rule:
-    rule = await add_rule(session, content, admin.id)
-    _audit(session, request, admin, "rule.created", rule, {"after": snapshot(rule)})
-    await session.commit()
-    return rule
-
-
-async def update_rule(
-    session: AsyncSession, request: Request, admin: User, rule_id: UUID, content: RuleUpdate
-) -> Rule:
-    rule = await get_rule(session, rule_id, lock=True)
-    if rule.version != content.version:
-        raise RuleChangedError
-
-    before = snapshot(rule)
-    for column, value in _columns(content).items():
-        setattr(rule, column, value)
-    if snapshot(rule) != before:
-        await _save_new_version(session, request, admin, rule, "rule.updated", before)
-    return rule
-
-
-async def set_rule_enabled(
-    session: AsyncSession, request: Request, admin: User, rule_id: UUID, enabled: bool
-) -> Rule:
-    rule = await get_rule(session, rule_id, lock=True)
-    if rule.enabled != enabled:
-        before = snapshot(rule)
-        rule.enabled = enabled
-        action = "rule.enabled" if enabled else "rule.disabled"
-        await _save_new_version(session, request, admin, rule, action, before)
+    await save_version(session, rule, changed_by, content.reason)
     return rule
 
 
@@ -85,7 +46,7 @@ def snapshot(rule: Rule) -> dict[str, Any]:
     }
 
 
-def _columns(content: RuleContent) -> dict[str, Any]:
+def columns(content: RuleContent) -> dict[str, Any]:
     return content.model_dump(
         mode="json",
         include={"name", "category", "event_type", "condition", "outcome"},
@@ -93,23 +54,9 @@ def _columns(content: RuleContent) -> dict[str, Any]:
     )
 
 
-async def _save_new_version(
-    session: AsyncSession,
-    request: Request,
-    admin: User,
-    rule: Rule,
-    action: str,
-    before: dict[str, Any],
+async def save_version(
+    session: AsyncSession, rule: Rule, changed_by: UUID | None, reason: str | None
 ) -> None:
-    rule.version += 1
-    rule.updated_at = func.now()
-    await _save_version(session, rule, admin.id)
-    _audit(session, request, admin, action, rule, {"before": before, "after": snapshot(rule)})
-    await session.commit()
-    await session.refresh(rule)
-
-
-async def _save_version(session: AsyncSession, rule: Rule, changed_by: UUID | None) -> None:
     try:
         await session.flush()
     except IntegrityError as error:
@@ -118,25 +65,29 @@ async def _save_version(session: AsyncSession, rule: Rule, changed_by: UUID | No
         raise
     session.add(
         RuleVersion(
-            rule_id=rule.id, version=rule.version, snapshot=snapshot(rule), changed_by=changed_by
+            rule_id=rule.id,
+            version=rule.version,
+            snapshot=snapshot(rule),
+            changed_by=changed_by,
+            reason=reason,
         )
     )
 
 
-def _audit(
+def record(
     session: AsyncSession,
     request: Request,
-    admin: User,
+    actor: User,
     action: str,
     rule: Rule,
-    changes: dict[str, Any],
+    **details: Any,
 ) -> None:
     audit.record(
         session,
         request,
         action,
-        actor_id=admin.id,
+        actor_id=actor.id,
         target_type="rule",
         target_id=rule.id,
-        details={"name": rule.name, "version": rule.version, **changes},
+        details={"name": rule.name, "version": rule.version, **details},
     )

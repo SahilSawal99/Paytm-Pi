@@ -73,6 +73,7 @@ services:
       DECISIONS_PER_SECOND: ${DECISIONS_PER_SECOND:-100}
       CASE_TAKE_HOURS: ${CASE_TAKE_HOURS:-2}
       CASE_DECIDE_HOURS: ${CASE_DECIDE_HOURS:-24}
+      RULE_APPROVALS: ${RULE_APPROVALS:-false}
       # Believe the visitor's address that the proxy passes on. Nothing else can reach the API.
       FORWARDED_ALLOW_IPS: "*"
     networks: [front, data]

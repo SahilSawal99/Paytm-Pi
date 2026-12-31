@@ -150,7 +150,7 @@ async def pay(client: AsyncClient, customer: str, rupees: int) -> dict[str, Any]
 
 
 async def use_every_table(settings: Settings) -> None:
-    app = create_app(settings)
+    app = create_app(settings.model_copy(update={"rule_approvals": True}))
     async with app.router.lifespan_context(app):
         async with AsyncSession(app.state.engine) as session, session.begin():
             await seed_api_key(session, SecretStr(API_KEY))
@@ -188,6 +188,11 @@ async def use_every_table(settings: Settings) -> None:
                 json={"customer_id": "cust_stopped"},
             )
             assert reported.status_code == stopped.status_code == 200
+            rule = (await client.get("/api/rules")).json()[0]["id"]
+            asked = await client.patch(
+                f"/api/rules/{rule}/status", json={"enabled": False, "reason": "₹500 is too low"}
+            )
+            assert asked.status_code == 202
         # Added directly, because a payment from a device this new is held instead of challenged.
         async with AsyncSession(app.state.engine) as session, session.begin():
             payer = select(Customer.id).where(Customer.external_ref == "cust_a").scalar_subquery()
@@ -531,6 +536,7 @@ def test_an_older_backup_is_brought_up_to_date(own: Settings, tmp_path: Path) ->
         "extra_checks",
         "payment_reviews",
         "payment_stops",
+        "rule_changes",
     )
     gone: dict[str, list[str]] = {table: [] for table in ("staff_sessions", *newer)}
     assert contents(own) == before | gone
