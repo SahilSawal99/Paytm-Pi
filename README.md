@@ -125,7 +125,7 @@ rule has checked the past payments, so tests of a rule leave them out.
 | --- | --- |
 | Overview | Total events, approval rate, blocked amount, open cases and how many customers they are from |
 | Transactions | Every event, its decision and the reasons. Mark a payment as fraud or genuine |
-| Cases | Customers with held and blocked payments to approve or reject, with the time left, who is working on them, notes, what is usual for the customer, and what the payment system was told |
+| Cases | Customers with held and blocked payments to approve or reject, with the time left, who is working on them, notes, what is usual for the customer, what the payment system was told, and [AI summaries](#let-ai-summarise-cases) if you switch them on |
 | Alerts | What needed someone's attention, and whether Slack got it |
 | Accounts | Money in and out of each account, who it came from and went to, mule reviews, and stopping a customer's payments |
 | Devices | Who used a device, which of their payments were fraud, and marking it as used for fraud |
@@ -363,6 +363,82 @@ and customers with only blocked payments come last. Closed cases have a line for
 - A note belongs to one payment, so it doesn't show on the customer's others.
 - Cases are together by customer, not by thief. Someone who got into several accounts has a line for
   each of them. To see those together, look under [Devices](#devices-used-for-fraud).
+- Claude can [summarise a customer's open payments](#let-ai-summarise-cases), if you switch that on.
+
+## Let AI summarise cases
+
+With this, staff can choose **Summarise** on the page of a case. Within seconds, Claude, an AI model
+from Anthropic, describes the customer's open payments: what happened, what is unusual for this
+customer, and what to check before deciding. Staff still decide.
+
+It is off until you add a key, because every summary costs a little money. To try it for free, use a
+pretend Claude, which only repeats some of the facts and shows you exactly what the real one would
+get. Run each of these in its own terminal, from the repository root:
+
+```bash
+uv run simulator/pretend_claude.py
+```
+
+```bash
+cd backend
+CLAUDE_API_KEY=pretend CLAUDE_URL=http://127.0.0.1:9001 uv run python -m app.summaries
+```
+
+To use the real one:
+
+1. Sign in to the [Claude Console](https://platform.claude.com/) and
+   [buy credit](https://platform.claude.com/spending/billing). The smallest purchase is $5. It
+   expires after a year and can't be refunded. Some Claude plans
+   [include credit](https://support.claude.com/en/articles/8977456-how-do-i-pay-for-my-claude-api-usage).
+2. Set a monthly limit under [Spend limits](https://platform.claude.com/spending/spend-limits).
+3. Under [API keys](https://platform.claude.com/keys/api-keys), choose **Create key**, and **Somewhere
+   else** if it asks how you want to connect. For **Scope**, choose a workspace. A key for the whole
+   organization doesn't work here.
+4. Copy the key and put it in `.env`, with nothing around it:
+
+   ```
+   CLAUDE_API_KEY=
+   ```
+
+5. Write a summary of two made-up payments, which costs less than a cent, then start the program that
+   writes the real ones:
+
+   ```bash
+   cd backend
+   uv run python -m app.summaries --test
+   uv run python -m app.summaries
+   ```
+
+- **What Claude gets:** amounts, the rules and their reasons, how far apart the payments were, and
+  what was usual for the customer. People and devices are only called "the customer", "payee A" or
+  "device A". It never gets their IDs, IP addresses, staff names or notes. The page shows staff who
+  payee A is.
+- Nothing is sent if an ID, an email address or a long number is in those facts after all. Someone may
+  have typed one into the name of a rule. It also happens when an ID is only a short number, such as
+  `45`, because that is part of ₹45,000 too. That customer then gets no summary.
+- **A summary can be wrong.** It is thrown away if it has a number that isn't in the facts, mentions
+  a payee or device that isn't there, or says to approve or reject. Claude then gets one more try. A
+  wrong conclusion from the right numbers isn't noticed.
+- It is about the customer's open payments, but no more than the 10 most urgent. Claude knows nothing
+  except these facts, so it can't see your notes.
+- All staff see the same summary. After a payment comes in or is decided, the page says that the
+  summary is out of date, and staff can ask for a new one. The audit log shows who asked.
+- **What it costs:** an estimated $0.35 to $0.70 for 1,000 summaries. This has only been tried with
+  the pretend Claude so far, so look at what you really pay in the Console.
+- There are at most 200 requests in any 24 hours, for all staff together. A summary takes one, or two
+  if the first answer can't be used. Tests with `--test` aren't counted. Change the limit with
+  `CLAUDE_REQUESTS_PER_DAY` in `.env`, and the model with `CLAUDE_MODEL`. Start the program again after
+  a change, and use `--test` first, because not every model works.
+- Anthropic says that it deletes what it gets
+  [within 30 days](https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data),
+  with exceptions such as misuse, and that it doesn't
+  [train its models](https://privacy.claude.com/en/articles/7996868-is-my-data-used-for-model-training)
+  on it unless you agree.
+- Anyone who has the key can spend your credit, so never share it. If it leaks, delete it in the
+  Console and make another. Only this program uses it, not the API or the dashboard.
+- Decisions about payments never wait for Claude. Without this program or a key, there is no button,
+  and everything else works as before. If a summary can't be written, the page says why, and the
+  program's log says more.
 
 ## Say how a payment turned out
 
@@ -563,8 +639,8 @@ channel. Slack's free plan is enough. If a button has another name by now, look 
 ## Back up and restore
 
 A backup is one file with everything in the database: events, decisions, verdicts, cases, rules,
-staff, account and device reviews, payment stops, alerts and the audit log. You can make one while
-the app is running:
+staff, account and device reviews, payment stops, alerts, AI summaries and the audit log. You can
+make one while the app is running:
 
 ```bash
 cd backend
@@ -572,7 +648,7 @@ uv run python -m app.backup
 ```
 
 It goes in the `backups` folder, which Git ignores. To put one back, stop the API and the programs
-for alerts and messages, then:
+for alerts, messages and summaries, then:
 
 ```bash
 cd backend
@@ -648,8 +724,8 @@ version of RiskShield is brought up to date.
 ## Put it on a server
 
 [docs/server.md](docs/server.md) explains how to run everything on one Linux server, with HTTPS,
-daily backups, alerts, messages to your payment system and limits for each IP address. To try that
-setup on your own computer, on spare ports and with made-up passwords:
+daily backups, alerts, messages to your payment system, AI summaries and limits for each IP address.
+To try that setup on your own computer, on spare ports and with made-up passwords:
 
 ```bash
 uv run server/check/check.py
@@ -661,7 +737,7 @@ twice as much.
 ## Test
 
 With Docker running. Tests use their own databases (`riskshield_test*`) and never
-touch your data.
+touch your data. They use the pretend Claude, so they cost nothing, even if you have added a key.
 
 ```bash
 cd backend
@@ -720,7 +796,7 @@ The API keeps up to 20 database connections open. Requests beyond that wait for 
 | `backend/alembic` | Database migrations |
 | `backend/training` | Trains the risk score. Not part of the app |
 | `frontend` | Dashboard |
-| `simulator` | Made-up traffic, and a pretend payment system |
+| `simulator` | Made-up traffic, a pretend payment system and a pretend Claude |
 | `server` | The server's proxy rules, and a check of the whole server setup |
 | `.github` | The checks that GitHub runs |
 | `docs` | Tech stack notes, how to use a server, and how well the risk score works |

@@ -1,7 +1,8 @@
 # Put RiskShield on a server
 
 Everything runs on one Linux server: the dashboard, the API, both databases, HTTPS, daily backups,
-alerts, and messages to your payment system. Use made-up data only, as on your own computer.
+alerts, messages to your payment system, and AI summaries. Use made-up data only, as on your own
+computer.
 
 ## What you need
 
@@ -117,6 +118,18 @@ from here:
 4. Send a test message: `docker compose exec messages python -m app.messages --test`
 
 `docker compose logs messages` shows when messages were sent and what went wrong.
+
+## Let AI summarise cases
+
+This is off until you add a key, because every summary costs a little money. The README explains
+[what Claude gets, what it costs, and how to make a key](../README.md#let-ai-summarise-cases).
+
+1. Put the key in `.env` after `CLAUDE_API_KEY=`.
+2. Run `docker compose up --detach --wait`.
+3. Write a summary of two made-up payments, which costs less than a cent:
+   `docker compose exec summaries python -m app.summaries --test`
+
+`docker compose logs summaries` shows when summaries were written and what went wrong.
 
 ## Look after it
 
