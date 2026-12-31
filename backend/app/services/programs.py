@@ -1,7 +1,9 @@
 """The programs that run beside the API."""
 
 from sqlalchemy import column, exists, func, select, table
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+
+UNDEFINED = {"42P01", "42703"}  # a table or a column
 
 
 async def is_running(session: AsyncSession, program: str) -> bool:
@@ -16,3 +18,17 @@ async def is_running(session: AsyncSession, program: str) -> bool:
         )
     )
     return bool(await session.scalar(query))
+
+
+async def keep_connected(engine: AsyncEngine) -> None:
+    """For a program that is switched off, so that it still counts as running."""
+    async with engine.connect():
+        pass
+
+
+def explain(error: Exception) -> str:
+    """For the log of a program."""
+    if getattr(getattr(error, "orig", None), "sqlstate", None) in UNDEFINED:
+        return "The database isn't up to date. Run: uv run alembic upgrade head"
+    # No more than its name, because the rest may show what was in the database.
+    return type(error).__name__

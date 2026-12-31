@@ -84,6 +84,20 @@ class SlackStatus(StrEnum):
     NOT_SENT = "not_sent"  # gave up, or Slack isn't set up
 
 
+class SummaryProblem(StrEnum):
+    """Why there is no summary, although someone asked for one."""
+
+    NOTHING_OPEN = "nothing_open"  # staff decided on the last payment in the meantime
+    PRIVATE_DATA = "private_data"  # an ID was in the text, so nothing was sent
+    LIMIT_REACHED = "limit_reached"  # no more requests today
+    KEY_REFUSED = "key_refused"
+    REQUEST_REFUSED = "request_refused"  # such as when the credit is used up
+    UNREACHABLE = "unreachable"  # or too busy
+    DECLINED = "declined"  # Claude didn't want to write it
+    CHECK_FAILED = "check_failed"  # it had a number that isn't in the facts, or gave advice
+    TOO_LATE = "too_late"  # the program stopped
+
+
 class ReviewSource(StrEnum):
     CLIENT = "client"  # reported through the API
     STAFF = "staff"

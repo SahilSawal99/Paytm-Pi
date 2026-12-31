@@ -53,6 +53,22 @@ services:
       front:
       outside: { aliases: [pay.example.com] }
 
+  summaries:
+    environment: { SSL_CERT_FILE: /authority/authority.pem }
+    volumes: ["${CHECK_FOLDER}/authority:/authority:ro"]
+    depends_on: [claude]
+
+  # Stands in for Claude, at the real one's address, so nothing here costs money.
+  claude:
+    image: python:3.13-slim-trixie
+    command: ["python", "-u", "/check/claude.py"]
+    volumes:
+      - ./server/check/claude.py:/check/claude.py:ro
+      - ./simulator/pretend_claude.py:/check/pretend_claude.py:ro
+      - ${CHECK_FOLDER}/authority:/authority:ro
+    networks:
+      outside: { aliases: [api.anthropic.com] }
+
   # Stands in for Cloudflare R2.
   storage:
     image: rclone/rclone:latest

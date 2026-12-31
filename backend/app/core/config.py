@@ -1,4 +1,5 @@
 import base64
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal, Self
@@ -141,6 +142,39 @@ class MessageSettings(BaseSettings):
                     ' echo "whsec_$(openssl rand -base64 32)"'
                 )
         return self
+
+
+class SummarySettings(BaseSettings):
+    """For the program that lets Claude write summaries. Nothing else knows the key."""
+
+    # Otherwise a mistake in the key would be shown together with the key.
+    model_config = SettingsConfigDict(**ENV_FILE, hide_input_in_errors=True)
+
+    # Each request costs money, so this isn't ANTHROPIC_API_KEY, which a computer may have for
+    # something else. Empty means that staff can't ask for summaries.
+    claude_api_key: SecretStr = SecretStr("")
+    claude_model: str = Field(default="claude-haiku-5-5", min_length=1, max_length=100)
+    # In any 24 hours, for all staff together.
+    claude_requests_per_day: int = Field(default=200, ge=1)
+    claude_url: str = "https://api.anthropic.com"
+
+    @field_validator("claude_api_key")
+    @classmethod
+    def is_one_word(cls, key: SecretStr) -> SecretStr:
+        text = key.get_secret_value()
+        if not text.isascii() or any(character.isspace() for character in text):
+            raise ValueError("must be only the key")
+        return key
+
+    @field_validator("claude_url")
+    @classmethod
+    def is_claude(cls, url: str) -> str:
+        # The second one is for trying it out with a pretend Claude on the same computer.
+        if url != "https://api.anthropic.com" and not re.fullmatch(
+            r"http://(127\.0\.0\.1|localhost):\d{1,5}", url
+        ):
+            raise ValueError("must be https://api.anthropic.com")
+        return url
 
 
 @lru_cache

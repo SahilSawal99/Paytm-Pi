@@ -149,6 +149,25 @@ services:
       start_period: 1m
       start_interval: 2s
 
+  # Lets Claude write the summaries of open cases that staff ask for. Nothing else has the key.
+  summaries:
+    <<: *api
+    command: ["python", "-m", "app.summaries"]
+    environment:
+      <<: *settings
+      CLAUDE_API_KEY: ${CLAUDE_API_KEY-}
+      CLAUDE_MODEL: ${CLAUDE_MODEL:-claude-haiku-5-5}
+      CLAUDE_REQUESTS_PER_DAY: ${CLAUDE_REQUESTS_PER_DAY:-200}
+    networks: [data, outside]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.summaries", "--check"]
+      interval: 5m
+      timeout: 30s
+      start_period: 1m
+      start_interval: 2s
+
   backup:
     <<: *service
     build: { context: backend, target: backup }
@@ -213,7 +232,7 @@ networks:
   front:
   # The databases can't be reached from the proxy or the dashboard, and can't reach the internet.
   data: { internal: true }
-  # Only so that backups can be copied elsewhere, and alerts and messages sent.
+  # Only so that backups can be copied elsewhere, alerts and messages sent, and Claude asked.
   outside:
 
 volumes:

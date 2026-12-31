@@ -31,13 +31,12 @@ from app.services.messages import (
     save_result,
     signed_headers,
 )
-from app.services.programs import is_running
+from app.services.programs import explain, is_running, keep_connected
 
 LOOK_EVERY_SECONDS = 2
 # After a problem with the database.
 PAUSE_SECONDS = 10
 TIME_LIMIT_SECONDS = 15
-UNDEFINED = {"42P01", "42703"}  # a table or a column
 
 
 class NotArrivedError(Exception):
@@ -105,13 +104,6 @@ def _payments(number: int) -> str:
     return f"{number} held payment{'' if number == 1 else 's'}"
 
 
-def explain(error: Exception) -> str:
-    if getattr(getattr(error, "orig", None), "sqlstate", None) in UNDEFINED:
-        return "The database isn't up to date. Run: uv run alembic upgrade head"
-    # No more than its name, because the rest may show what was in the database.
-    return type(error).__name__
-
-
 async def run() -> None:
     settings = MessageSettings()
     has_address = bool(settings.payment_system_url.get_secret_value())
@@ -127,7 +119,10 @@ async def run() -> None:
             while True:
                 try:
                     # The connection stays open, which shows that this is running.
-                    await (send_messages(engine, client, settings) if has_address else ping(engine))
+                    if has_address:
+                        await send_messages(engine, client, settings)
+                    else:
+                        await keep_connected(engine)
                     if problem:
                         log("Working again")
                     problem = ""
@@ -138,11 +133,6 @@ async def run() -> None:
                 await asyncio.sleep(PAUSE_SECONDS if problem else LOOK_EVERY_SECONDS)
     finally:
         await engine.dispose()
-
-
-async def ping(engine: AsyncEngine) -> None:
-    async with engine.connect():
-        pass
 
 
 async def send_test(settings: MessageSettings) -> None:

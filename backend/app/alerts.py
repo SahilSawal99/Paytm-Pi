@@ -34,7 +34,7 @@ from app.services.alerts import (
     kill_switch_used,
     many_payments_stopped,
 )
-from app.services.programs import is_running
+from app.services.programs import explain, is_running
 from app.services.time_limit import time_limit
 
 EVERY = timedelta(minutes=1)
@@ -43,7 +43,6 @@ PAUSE_SECONDS = 1
 TIME_LIMIT_MS = 5_000
 # Any number that nothing else in this database locks.
 CHECKING = 7_204_113
-UNDEFINED_TABLE = "42P01"
 # Slack's answers when an address was never right, or no longer is.
 WRONG_ADDRESS = {403, 404, 410}
 
@@ -71,7 +70,7 @@ async def look_and_send(
             await step()
         except Exception as error:
             # Whatever it is, the other steps may work, and so may the next round.
-            problems.append(explain(error))
+            problems.append(str(error) if isinstance(error, SlackError) else explain(error))
     for problem in dict.fromkeys(problems):
         log(f"FAILED, trying again in a minute. {problem}")
 
@@ -129,15 +128,6 @@ async def post(client: httpx.AsyncClient, address: SecretStr, text: str) -> None
         if response.status_code in WRONG_ADDRESS:
             message += " Is SLACK_WEBHOOK_URL in .env still right?"
         raise SlackError(message)
-
-
-def explain(error: Exception) -> str:
-    if isinstance(error, SlackError):
-        return str(error)
-    if getattr(getattr(error, "orig", None), "sqlstate", None) == UNDEFINED_TABLE:
-        return "The database isn't up to date. Run: uv run alembic upgrade head"
-    # No more than its name, because the rest may show what was in the database.
-    return type(error).__name__
 
 
 async def run() -> None:

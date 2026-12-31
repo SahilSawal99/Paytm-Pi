@@ -13,6 +13,7 @@ from app.models.enums import (
     Outcome,
     PaymentVerdict,
     ReviewSource,
+    SummaryProblem,
 )
 from app.rules.fields import FieldName, Unit
 from app.schemas.common import NoteText
@@ -213,6 +214,35 @@ class CasesRejected(BaseModel):
     rejected: list[UUID]
     # Someone has just decided on these, or their time ran out.
     left_out: list[CaseSummary]
+
+
+class AiSummaryResponse(BaseModel):
+    """What Claude wrote about a customer's open cases. It can be wrong."""
+
+    id: UUID
+    requested_by: str
+    written_at: datetime
+    what_happened: str
+    unusual: str
+    check_first: str
+    # Who "payee A" and "device A" are. Claude doesn't know.
+    names: dict[str, str]
+    # How many payments it is about, and how many were open then.
+    payments: int
+    open_payments: int
+    # Whether other cases are open now.
+    out_of_date: bool
+
+
+class AiSummaryState(BaseModel):
+    # Whether staff can ask for one now.
+    can_ask: bool
+    # Someone has asked, and it is being written.
+    waiting: bool
+    # Why there is nothing after someone asked.
+    problem: SummaryProblem | None
+    # The latest one, also while a new one is being written.
+    summary: AiSummaryResponse | None
 
 
 class CaseTake(BaseModel):

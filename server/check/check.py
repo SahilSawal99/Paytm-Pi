@@ -91,6 +91,7 @@ class Server:
             "SLACK_WEBHOOK_URL": f"https://hooks.slack.com{webhook}",
             "WEBHOOK_PATH": webhook,
             "PAYMENT_SYSTEM_URL": "https://pay.example.com/riskshield",
+            "CLAUDE_API_KEY": secrets.token_hex(16),
             "PAYMENT_SYSTEM_SECRET": f"whsec_{base64.b64encode(secrets.token_bytes(32)).decode()}",
             "BACKUP_FOLDER": str(self.folder / "backups"),
             "BACKUP_BUCKET": "riskshield",
@@ -224,7 +225,7 @@ async def check_front_door(client: httpx.AsyncClient, server: Server, report: Re
     report("only the proxy can be reached from outside", services == {"proxy"}, published)
     users = {
         name: server.compose("exec", "-T", name, "id", "-u").strip()
-        for name in ("api", "web", "alerts", "messages", "backup")
+        for name in ("api", "web", "alerts", "messages", "summaries", "backup")
     }
     report("our code doesn't run as root", "0" not in users.values(), users)
 
@@ -470,6 +471,39 @@ async def check_held_payment(client: httpx.AsyncClient, server: Server, report: 
     report("the payment system is told about each of the two", works, said())
 
 
+async def check_summaries(client: httpx.AsyncClient, server: Server, report: Report) -> None:
+    def got() -> str:
+        """Everything that Claude was sent."""
+        return server.compose("logs", "--no-log-prefix", "claude")
+
+    test = ["exec", "-T", "summaries", "python", "-m", "app.summaries", "--test"]
+    told = server.compose(*test, check=False)
+    works = "What happened: This is only a pretend summary." in told
+    report("a test summary comes from Claude", works, told)
+
+    waiting = (await client.get("/api/cases/waiting?page_size=100")).json()["items"]
+    case_id = next(each["case_id"] for each in waiting if each["customer_id"] == "cust_several")
+    address = f"/api/cases/{case_id}/summary"
+    asked = await client.post(address, json={})
+    state: dict[str, Any] = {}
+    for _ in range(40):
+        state = (await client.get(address)).json()
+        if state["summary"]:
+            break
+        await asyncio.sleep(0.5)
+    summary = state["summary"] or {}
+    works = asked.is_success and "1 payment, ₹25,000" in summary.get("what_happened", "")
+    works = works and summary["names"]["payee A"] == "payee_held"
+    report("staff ask for a summary of a customer's payments, and get it", works, (asked, state))
+    ids = ("cust_several", "payee_held", server.settings["SEED_ADMIN_EMAIL"])
+    works = "₹25,000 to payee A from device A" in got() and not any(each in got() for each in ids)
+    report("Claude isn't told whose payments they are", works, got())
+    logs = server.compose("logs", "api", "summaries", "claude")
+    key = server.settings["CLAUDE_API_KEY"]
+    in_api = server.compose("exec", "-T", "api", "env")
+    report("only the program that asks Claude has the key", key not in logs + in_api)
+
+
 async def flood(
     client: httpx.AsyncClient, times: int, path: str, headers: dict[str, str], body: Any
 ) -> Counter[int]:
@@ -548,7 +582,8 @@ def check_backups(server: Server, report: Report) -> None:
     contents = (
         "SELECT count(*), max(received_at), (SELECT count(*) FROM payment_reviews),"
         " (SELECT count(*) FROM payment_stops), (SELECT count(*) FROM extra_checks),"
-        " (SELECT count(*) FROM device_reviews), (SELECT count(sent_at) FROM case_messages)"
+        " (SELECT count(*) FROM device_reviews), (SELECT count(sent_at) FROM case_messages),"
+        " (SELECT count(content) FROM ai_summaries)"
         " FROM events"
     )
     before = server.sql(contents)
@@ -574,14 +609,14 @@ def check_backups(server: Server, report: Report) -> None:
     server.sql("UPDATE users SET is_active = false WHERE role = 'analyst'")
     server.sql("UPDATE api_keys SET is_active = false WHERE name = 'check'")
     server.sql("DELETE FROM transfers; DELETE FROM case_notes; DELETE FROM case_messages")
-    server.sql("DELETE FROM cases")
+    server.sql("DELETE FROM ai_summaries; DELETE FROM cases")
     server.sql("DELETE FROM payment_reviews; DELETE FROM payment_stops; DELETE FROM extra_checks")
     server.sql("DELETE FROM decisions; DELETE FROM events; DELETE FROM device_reviews")
     restore = ["run", "--rm", "-T", "backup", "python", "-m", "app.restore"]
     refused = server.compose(*restore, "--yes", f"/app/backups/{newest.name}", check=False)
     report("a restore is refused while the API runs", "Stop the API" in refused, refused)
 
-    server.compose("stop", "api", "alerts", "messages")
+    server.compose("stop", "api", "alerts", "messages", "summaries")
     # As on a new server, where only the copy elsewhere is left.
     newest.unlink()
     server.compose(
@@ -590,11 +625,7 @@ def check_backups(server: Server, report: Report) -> None:
     server.compose(*restore, "--yes", f"/app/backups/{newest.name}")
     after = server.sql(contents)
     works = before == after
-    report(
-        "lost events, verdicts, stops, check results, device marks and messages are back",
-        works,
-        (before, after),
-    )
+    report("everything that was lost is back, from events to summaries", works, (before, after))
     off = server.sql(
         "SELECT (SELECT string_agg(role, ',') FROM users WHERE NOT is_active),"
         " (SELECT string_agg(name, ',') FROM api_keys WHERE NOT is_active)"
@@ -654,6 +685,7 @@ async def run_checks(server: Server, report: Report) -> None:
         await check_decisions(client, server, report)
         await check_alerts(client, server, report)
         await check_held_payment(client, server, report)
+        await check_summaries(client, server, report)
         await check_floods(client, server, report)
         check_backups(server, report)
         show_memory(server)
@@ -676,7 +708,11 @@ def main() -> None:
     (folder / "authority").mkdir()
     authority = trustme.CA()
     authority.cert_pem.write_to_path(folder / "authority" / "authority.pem")
-    for name, address in (("slack", "hooks.slack.com"), ("payments", "pay.example.com")):
+    for name, address in (
+        ("slack", "hooks.slack.com"),
+        ("payments", "pay.example.com"),
+        ("claude", "api.anthropic.com"),
+    ):
         certificate = authority.issue_cert(address).private_key_and_cert_chain_pem
         certificate.write_to_path(folder / "authority" / f"{name}.pem")
     server, report = Server(folder), Report()

@@ -138,14 +138,14 @@ by itself.
 
 **Nobody is told when the server breaks.** Alerts are about payments. If RiskShield is down, they
 stop too. Look at `docker compose ps` now and then. `backup` turns "unhealthy" when there has been
-no complete backup for 26 hours, `alerts` when nothing is looking for alerts, and `messages` when
-nothing is sending messages. A free uptime service can watch `https://your-domain/health` for the
-rest.
+no complete backup for 26 hours, `alerts` when nothing is looking for alerts, `messages` when
+nothing is sending messages, and `summaries` when nothing is writing summaries. A free uptime
+service can watch `https://your-domain/health` for the rest.
 
 ## Restore a backup
 
 ```bash
-docker compose stop api alerts messages
+docker compose stop api alerts messages summaries
 docker compose run --rm backup python -m app.restore /app/backups/FILE.dump
 docker compose up --detach --wait
 ```

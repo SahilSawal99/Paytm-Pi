@@ -7,7 +7,7 @@ from contextlib import ExitStack, asynccontextmanager, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import asyncpg
 import pytest
@@ -23,7 +23,7 @@ from app.core.config import Settings
 from app.core.migrations import alembic_config
 from app.core.security import hash_password
 from app.main import create_app
-from app.models import Alert, CaseMessage, Customer, ExtraCheck, User
+from app.models import AiSummary, Alert, Case, CaseMessage, Customer, ExtraCheck, User
 from app.restore import Plan, Restored, comparison, restore
 from app.rules.counters import COUNTING_SINCE_KEY
 from app.seed import seed_api_key, seed_rules
@@ -201,6 +201,17 @@ async def use_every_table(settings: Settings) -> None:
             )
             # Only the program that sends messages adds these.
             session.add(CaseMessage(case_id=case, next_try_at=datetime.now(UTC)))
+            # Only the program that asks Claude finishes these.
+            session.add(
+                AiSummary(
+                    customer_id=select(Case.customer_id).where(Case.id == case).scalar_subquery(),
+                    requested_by=select(User.id).where(User.email == ADMIN).scalar_subquery(),
+                    finished_at=datetime.now(UTC),
+                    content={"what_happened": NOTE, "unusual": NOTE, "check_first": NOTE},
+                    case_ids=[UUID(case)],
+                    names={"payee A": NOTE},
+                )
+            )
 
 
 @pytest.fixture(scope="module")
@@ -512,6 +523,7 @@ def test_an_older_backup_is_brought_up_to_date(own: Settings, tmp_path: Path) ->
     assert restore(own, old, yes, folder=tmp_path / "saved")
     # That version had none of these, so there are none to bring back.
     newer = (
+        "ai_summaries",
         "alerts",
         "case_holders",
         "case_messages",

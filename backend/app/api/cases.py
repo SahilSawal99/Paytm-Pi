@@ -8,6 +8,7 @@ from app.models import User
 from app.models.enums import CaseStatus, Outcome, TakenBy
 from app.schemas.common import Page, PageParams
 from app.schemas.dashboard import (
+    AiSummaryState,
     CaseDetail,
     CaseNoteCreate,
     CasesReject,
@@ -16,6 +17,7 @@ from app.schemas.dashboard import (
     CaseTake,
     WaitingCustomer,
 )
+from app.services import ai_summaries
 from app.services import cases as service
 from app.services.payment_stops import PaymentsStoppedError
 
@@ -84,6 +86,34 @@ async def get_case(case_id: UUID, user: CurrentUser, session: SessionDep) -> Cas
         return await service.get_case(session, case_id)
     except service.CaseNotFoundError:
         raise NOT_FOUND from None
+
+
+@router.get("/{case_id}/summary")
+async def get_summary(case_id: UUID, user: CurrentUser, session: SessionDep) -> AiSummaryState:
+    """What Claude wrote about the customer's open cases, if anyone asked for it."""
+    try:
+        return await ai_summaries.get_summary(session, case_id)
+    except service.CaseNotFoundError:
+        raise NOT_FOUND from None
+
+
+@router.post("/{case_id}/summary")
+async def ask_for_summary(
+    case_id: UUID, request: Request, user: CurrentUser, session: SessionDep
+) -> AiSummaryState:
+    """It is there a few seconds later. Changes nothing if there is one that is up to date."""
+    try:
+        return await ai_summaries.ask_for_summary(session, request, user, case_id)
+    except service.CaseNotFoundError:
+        raise NOT_FOUND from None
+    except ai_summaries.SwitchedOffError:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "AI summaries are switched off at the moment."
+        ) from None
+    except ai_summaries.NothingOpenError:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "This customer has no open cases any more."
+        ) from None
 
 
 @router.post("/{case_id}/take")

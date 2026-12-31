@@ -14,9 +14,11 @@ from app.models.decisions import (
 from app.models.events import Customer, CustomerDevice, Device, DeviceReview, Event
 from app.models.rules import Rule, RuleVersion
 from app.models.staff import ApiKey, StaffSession, User
+from app.models.summaries import AiSummary
 
 __all__ = [
     "AccountReview",
+    "AiSummary",
     "Alert",
     "ApiKey",
     "AuditLog",
