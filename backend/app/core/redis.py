@@ -2,13 +2,15 @@ from redis.asyncio import Redis
 from redis.asyncio.retry import Retry
 from redis.backoff import NoBackoff
 
+# Short, and without retries: PostgreSQL takes over, so a payment never waits long for Redis.
+TIME_LIMIT_SECONDS = 0.25
+
 
 def create_redis(url: str) -> Redis:
-    # Short timeouts and no retries: PostgreSQL takes over, so a payment never waits on Redis.
     return Redis.from_url(
         url,
         decode_responses=True,
-        socket_connect_timeout=0.25,
-        socket_timeout=0.25,
+        socket_connect_timeout=TIME_LIMIT_SECONDS,
+        socket_timeout=TIME_LIMIT_SECONDS,
         retry=Retry(NoBackoff(), 0),
     )

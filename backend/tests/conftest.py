@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from alembic import command
 from app.api.dependencies import SESSION_COOKIE
+from app.core import redis
 from app.core.config import Settings
 from app.core.database import create_engine
 from app.core.migrations import alembic_config
@@ -32,6 +33,16 @@ def settings() -> Settings:
             "redis_url": base.redis_url.rsplit("/", 1)[0] + "/15",
         }
     )
+
+
+@pytest.fixture(scope="session", autouse=True)
+def redis_time_limit() -> Iterator[float]:
+    """The app's own limit. The tests wait longer: each builds a whole app, and clearing those away
+    can stop a busy computer for longer than the app gives Redis."""
+    limit = redis.TIME_LIMIT_SECONDS
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(redis, "TIME_LIMIT_SECONDS", 10)
+        yield limit
 
 
 @pytest.fixture(scope="session")

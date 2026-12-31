@@ -1,5 +1,6 @@
 """When Redis can be trusted, and what happens when it can't."""
 
+import asyncio
 import time
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
@@ -9,6 +10,7 @@ import pytest
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import redis as app_redis
 from app.core.config import Settings
 from app.core.redis import create_redis
 from app.models import ApiKey, Customer, CustomerDevice, Device, Event
@@ -97,6 +99,29 @@ async def test_each_count_is_trusted_once_its_own_window_has_passed(
     await redis.set(COUNTING_SINCE_KEY, time.time() - 15 * 60)
     counts = await Counters(redis)._try_redis(await payer.pay())
     assert counts == {PAYMENTS: 1}
+
+
+async def test_a_silent_redis_does_not_hold_up_a_payment(
+    session: AsyncSession,
+    payer: Payer,
+    redis_time_limit: float,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def say_nothing(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await reader.read()  # until the app hangs up
+        writer.close()
+
+    monkeypatch.setattr(app_redis, "TIME_LIMIT_SECONDS", redis_time_limit)
+    async with await asyncio.start_server(say_nothing, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        silent = create_redis(f"redis://127.0.0.1:{port}/0")
+        event = await payer.pay()
+        started = time.monotonic()
+        counts = await Counters(silent).count(session, event)
+        took = time.monotonic() - started
+        await silent.aclose()
+    assert counts[PAYMENTS] == 1  # from PostgreSQL
+    assert took < 5  # the limit is far shorter, but a busy computer can stop for a moment
 
 
 async def test_redis_is_not_trusted_after_missing_events(
