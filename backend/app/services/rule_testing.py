@@ -8,11 +8,11 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable
 from decimal import Decimal
 from typing import Any
-from uuid import UUID
 
 from sqlalchemy import (
     ColumnElement,
     Numeric,
+    Select,
     and_,
     case,
     cast,
@@ -72,29 +72,15 @@ async def run_rule_test(session: AsyncSession, rule: RuleTestRequest) -> RuleTes
 
 async def _replay(session: AsyncSession, rule: RuleTestRequest) -> RuleTestResponse:
     matched = func.coalesce(matches_sql(rule.condition), false())
-    before = _strength(Decision.outcome)
-    without_rule = _strength_without(rule.rule_id) if rule.rule_id else before
+    without_rule = strength_without_rule(rule)
     after = case((matched, func.greatest(without_rule, STRENGTH[rule.outcome])), else_=without_rule)
-    query = (
-        select(
-            Decision.id,
-            Decision.created_at,
-            Event.customer_id,
-            Event.amount_paise,
-            truth().label("truth"),
-            CHECK_ENDED[CheckEnd.NOT_PASSED].label("not_passed"),
-            _has_facts(rule.condition).label("usable"),
-            matched.label("matched"),
-            before.label("before"),
-            after.label("after"),
-        )
-        .join(Event, Event.id == Decision.event_id)
-        .outerjoin(LATEST_VERDICTS, LATEST_VERDICTS.c.decision_id == Decision.id)
-        # No rule could have changed what happened to a payment that the customer had stopped.
-        .where(Event.type == rule.event_type, ~STOPPED_BY_CUSTOMER)
+    query = past_events(rule).add_columns(
+        Decision.id,
+        Decision.created_at,
+        Event.customer_id,
+        matched.label("matched"),
+        after.label("after"),
     )
-    if rule.range.length:
-        query = query.where(Decision.created_at > func.now() - rule.range.length)
     # Materialized, so the rule is checked once per event in each query below.
     replay = query.cte("replay").prefix_with("MATERIALIZED")
 
@@ -139,11 +125,7 @@ async def _replay(session: AsyncSession, rule: RuleTestRequest) -> RuleTestRespo
         skipped=skipped,
         matched=sum(row.events for row in groups if row.matched),
         changed=sum(row.events for rows in changes.values() for row in rows),
-        case_change=sum(
-            row.events * ((row.after >= STOPS) - (row.before >= STOPS)) for row in groups
-        )
-        if is_payment
-        else 0,
+        case_change=case_change(groups) if is_payment else 0,
         verdicts=_verdicts(groups) if is_payment else None,
         changes=[
             OutcomeChange(
@@ -172,26 +154,41 @@ def _verdicts(groups: Iterable[Any]) -> RuleTestVerdicts:
     def matched(value: Truth) -> int:
         return sum(row.events for row in groups if row.matched and row.truth == value)
 
-    def total(value: Truth, *, stopped_before: bool, stopped_after: bool) -> PaymentTotal:
-        rows = [
-            row
-            for row in groups
-            if row.truth == value
-            and _stops(row.before, row) == stopped_before
-            and _stops(row.after, row) == stopped_after
-        ]
-        return PaymentTotal(
-            payments=sum(row.events for row in rows),
-            amount_paise=int(sum(row.amount for row in rows)),
-        )
-
     return RuleTestVerdicts(
         matched_fraud=matched(Truth.FRAUD),
         matched_genuine=matched(Truth.GENUINE),
         matched_waiting=matched(Truth.WAITING),
-        fraud_stopped=total(Truth.FRAUD, stopped_before=False, stopped_after=True),
-        genuine_stopped=total(Truth.GENUINE, stopped_before=False, stopped_after=True),
-        fraud_released=total(Truth.FRAUD, stopped_before=True, stopped_after=False),
+        fraud_stopped=newly_stopped(groups, Truth.FRAUD),
+        genuine_stopped=newly_stopped(groups, Truth.GENUINE),
+        fraud_released=released(groups, Truth.FRAUD),
+    )
+
+
+def newly_stopped(groups: Iterable[Any], value: Truth) -> PaymentTotal:
+    return _total(
+        row
+        for row in groups
+        if row.truth == value and _stops(row.after, row) and not _stops(row.before, row)
+    )
+
+
+def released(groups: Iterable[Any], value: Truth) -> PaymentTotal:
+    return _total(
+        row
+        for row in groups
+        if row.truth == value and _stops(row.before, row) and not _stops(row.after, row)
+    )
+
+
+def case_change(groups: Iterable[Any]) -> int:
+    return sum(row.events * ((row.after >= STOPS) - (row.before >= STOPS)) for row in groups)
+
+
+def _total(groups: Iterable[Any]) -> PaymentTotal:
+    rows = list(groups)
+    return PaymentTotal(
+        payments=sum(row.events for row in rows),
+        amount_paise=int(sum(row.amount for row in rows)),
     )
 
 
@@ -199,6 +196,27 @@ def _stops(strength: int, row: Any) -> bool:
     """An extra check stops a payment only if one took place and wasn't passed. Nobody knows how
     one that never happened would have ended."""
     return bool(strength >= STOPS or (strength == CHECKS and row.not_passed))
+
+
+def past_events(rule: RuleTestRequest) -> Select[*tuple[Any, ...]]:
+    """The events a rule is replayed on, with how each was decided and turned out."""
+    query: Select[*tuple[Any, ...]] = (
+        select(
+            Event.amount_paise,
+            truth().label("truth"),
+            CHECK_ENDED[CheckEnd.NOT_PASSED].label("not_passed"),
+            _has_facts(rule.condition).label("usable"),
+            _strength(Decision.outcome).label("before"),
+        )
+        .select_from(Decision)
+        .join(Event, Event.id == Decision.event_id)
+        .outerjoin(LATEST_VERDICTS, LATEST_VERDICTS.c.decision_id == Decision.id)
+        # No rule could have changed what happened to a payment that the customer had stopped.
+        .where(Event.type == rule.event_type, ~STOPPED_BY_CUSTOMER)
+    )
+    if rule.range.length:
+        query = query.where(Decision.created_at > func.now() - rule.range.length)
+    return query
 
 
 def matches_sql(group: ConditionGroup) -> ColumnElement[bool]:
@@ -226,13 +244,15 @@ def _strength(outcome: ColumnElement[str] | Any) -> ColumnElement[int]:
     )
 
 
-def _strength_without(rule_id: UUID) -> ColumnElement[int]:
+def strength_without_rule(rule: RuleTestRequest) -> ColumnElement[int]:
     """The strongest of the other rules that matched at the time."""
+    if rule.rule_id is None:
+        return _strength(Decision.outcome)
     reason = func.jsonb_array_elements(Decision.reasons, type_=JSONB).column_valued("reason")
     strongest = func.max(_strength(reason["outcome"].astext))
     return (
         select(func.coalesce(strongest, STRENGTH[Outcome.ALLOW]))
-        .where(reason["rule_id"].astext != str(rule_id))
+        .where(reason["rule_id"].astext != str(rule.rule_id))
         .correlate(Decision)
         .scalar_subquery()
     )

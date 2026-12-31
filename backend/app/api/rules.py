@@ -13,6 +13,8 @@ from app.schemas.rules import (
     RuleCreate,
     RuleFieldResponse,
     RuleFieldsResponse,
+    RuleLimitsRequest,
+    RuleLimitsResponse,
     RuleResponse,
     RuleStatusUpdate,
     RuleTestRequest,
@@ -20,6 +22,7 @@ from app.schemas.rules import (
     RuleUpdate,
 )
 from app.services import rules as service
+from app.services.rule_limits import compare_limits
 from app.services.rule_testing import run_rule_test
 from app.services.time_limit import TooSlowError
 
@@ -94,6 +97,24 @@ async def test_rule(
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "This test took too long. Please choose a shorter time range.",
+        ) from None
+
+
+@router.post("/rules/limits")
+async def compare_rule_limits(
+    body: RuleLimitsRequest, user: CurrentUser, session: SessionDep
+) -> RuleLimitsResponse:
+    """Replay a rule on past events with other limits in its place. Changes nothing."""
+    try:
+        if body.rule_id:
+            await service.get_rule(session, body.rule_id)
+        return await compare_limits(session, body)
+    except service.RuleNotFoundError:
+        _not_found()
+    except TooSlowError:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "This comparison took too long. Please choose a shorter time range.",
         ) from None
 
 

@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, model
 from app.rules.fields import RULE_FIELDS, Facts, FieldName, Number
 
 MAX_CONDITIONS = 10
+MAX_VALUE = 10**15
 
 
 class Operator(StrEnum):
@@ -23,6 +24,11 @@ class Operator(StrEnum):
     EQ = "eq"
     NE = "ne"
 
+
+# The others match one exact value, so there is no limit to raise or lower.
+HAS_LIMIT = (Operator.LT, Operator.LTE, Operator.GT, Operator.GTE)
+
+Value = Annotated[StrictInt | StrictFloat, Field(ge=0, le=MAX_VALUE, allow_inf_nan=False)]
 
 _COMPARE: dict[Operator, Callable[[Number, Number], bool]] = {
     Operator.LT: operator.lt,
@@ -39,14 +45,14 @@ class Condition(BaseModel):
 
     field: FieldName
     op: Operator
-    value: Annotated[StrictInt | StrictFloat, Field(ge=0, le=10**15, allow_inf_nan=False)]
+    value: Value
 
     @model_validator(mode="after")
     def value_suits_the_field(self) -> Self:
-        unit = RULE_FIELDS[self.field].unit
-        if unit not in ("hours", "percent", "times") and not isinstance(self.value, int):
+        field = RULE_FIELDS[self.field]
+        if field.whole_numbers and not isinstance(self.value, int):
             raise ValueError(f"{self.field} must be compared with a whole number")
-        if unit == "yes_no" and (self.op != Operator.EQ or self.value not in (0, 1)):
+        if field.unit == "yes_no" and (self.op != Operator.EQ or self.value not in (0, 1)):
             raise ValueError(f"{self.field} can only be equal to 1 (yes) or 0 (no)")
         return self
 

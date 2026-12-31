@@ -43,6 +43,10 @@ class RuleField:
     describe: Callable[[Number], str]
     event_types: frozenset[EventType] = frozenset(EventType)
 
+    @property
+    def whole_numbers(self) -> bool:
+        return self.unit not in ("hours", "percent", "times")
+
 
 PAYMENTS_ONLY = frozenset({EventType.PAYMENT})
 

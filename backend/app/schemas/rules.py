@@ -5,8 +5,8 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from app.models.enums import EventType, Outcome, RuleCategory
-from app.rules.conditions import ConditionGroup, Operator
-from app.rules.fields import RULE_FIELDS, FieldName, Unit
+from app.rules.conditions import HAS_LIMIT, Condition, ConditionGroup, Operator, Value
+from app.rules.fields import RULE_FIELDS, FieldName, Number, Unit
 from app.schemas.common import PaymentTotal, TimeRange
 
 
@@ -105,6 +105,65 @@ class RuleTestResponse(BaseModel):
     verdicts: RuleTestVerdicts | None
     changes: list[OutcomeChange]
     examples: list[RuleTestExample]
+
+
+class RuleLimitsRequest(RuleTestRequest):
+    """Compare other limits for one of the rule's conditions. The rest of the rule stays."""
+
+    # The place of the condition in the rule, starting at 0.
+    condition_index: Annotated[int, Field(ge=0)]
+    # The rule's own limit is always added. Leave out to get limits around it.
+    limits: Annotated[list[Value], Field(min_length=1, max_length=7)] | None = None
+
+    @property
+    def chosen(self) -> Condition:
+        return self.condition.conditions[self.condition_index]
+
+    @model_validator(mode="after")
+    def limits_suit_the_condition(self) -> Self:
+        if self.condition_index >= len(self.condition.conditions):
+            raise ValueError("the rule has no such condition")
+        if self.chosen.op not in HAS_LIMIT:
+            raise ValueError(f"{self.chosen.field} is compared with one exact value, not a limit")
+        if RULE_FIELDS[self.chosen.field].whole_numbers and not all(
+            isinstance(limit, int) for limit in self.limits or []
+        ):
+            raise ValueError(f"{self.chosen.field} must be compared with whole numbers")
+        return self
+
+
+class LimitEffect(BaseModel):
+    """What a limit would have changed for fraud, for genuine payments, or for unjudged ones."""
+
+    # Went through at the time, but would have been held or blocked.
+    stopped: PaymentTotal
+    # Held or blocked at the time, or an extra check wasn't passed, but would have gone through.
+    released: PaymentTotal
+    # Payments that would have had an extra check, minus those that had one.
+    check_change: int
+
+
+class LimitResult(BaseModel):
+    limit: Number
+    matched: int
+    changed: int
+    # Payments that would have been held or blocked, minus those that were.
+    case_change: int
+    # Only for payments.
+    fraud: LimitEffect | None
+    genuine: LimitEffect | None
+    waiting: LimitEffect | None
+
+
+class RuleLimitsResponse(BaseModel):
+    """What a rule would have done with each limit, compared with the decisions at the time."""
+
+    checked: int
+    skipped: int
+    # How much fraud there was to find. With little of it, the differences say little.
+    fraud_payments: int
+    # From low to high.
+    limits: list[LimitResult]
 
 
 class RuleResponse(BaseModel):
