@@ -49,6 +49,12 @@ class PaymentVerdict(StrEnum):
     GENUINE = "genuine"
 
 
+class AlertKind(StrEnum):
+    MANY_STOPPED = "many_stopped"
+    KILL_SWITCH = "kill_switch"
+    CASES_WAITING = "cases_waiting"
+
+
 class ReviewSource(StrEnum):
     CLIENT = "client"  # reported through the API
     STAFF = "staff"

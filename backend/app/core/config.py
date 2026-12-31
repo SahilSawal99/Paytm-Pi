@@ -2,7 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
 
@@ -68,6 +68,28 @@ class BackupSettings(BaseSettings):
     backup_days: int = Field(default=14, ge=1)
     # Where the copies go. Empty means no copies.
     backup_bucket: str = ""
+
+
+class AlertSettings(BaseSettings):
+    """For the program that sends alerts."""
+
+    # Otherwise a mistake in the address would be shown together with the address.
+    model_config = SettingsConfigDict(**ENV_FILE, hide_input_in_errors=True)
+
+    # Anyone who has this address can post to the channel. Empty means that alerts are only saved.
+    slack_webhook_url: SecretStr = SecretStr("")
+    # A case that has been open for longer than this needs attention.
+    alert_case_hours: int = Field(default=4, ge=1, le=168)
+
+    @field_validator("slack_webhook_url")
+    @classmethod
+    def is_slack(cls, url: SecretStr) -> SecretStr:
+        # The second one is for trying it out with a pretend Slack on the same computer.
+        if url.get_secret_value() and not url.get_secret_value().startswith(
+            ("https://hooks.slack.com/", "http://127.0.0.1:")
+        ):
+            raise ValueError("must start with https://hooks.slack.com/")
+        return url
 
 
 @lru_cache

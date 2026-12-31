@@ -13,6 +13,7 @@ from pathlib import Path
 
 from app.backup import BACKUPS, BackupError, save_backup
 from app.core.config import BackupSettings, Settings, get_settings
+from app.core.logging import log
 
 EVERY = timedelta(hours=24)
 RETRY_AFTER = timedelta(hours=1)
@@ -75,10 +76,6 @@ def is_healthy(folder: Path = BACKUPS) -> bool:
     except FileNotFoundError:
         return False
     return age < (EVERY + 2 * RETRY_AFTER).total_seconds()
-
-
-def log(message: str) -> None:
-    print(f"{datetime.now(UTC):%Y-%m-%d %H:%M:%S} UTC  {message}", flush=True)
 
 
 def main() -> None:

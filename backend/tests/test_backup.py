@@ -22,7 +22,7 @@ from app.core.config import Settings
 from app.core.migrations import alembic_config
 from app.core.security import hash_password
 from app.main import create_app
-from app.models import Customer, ExtraCheck, User
+from app.models import Alert, Customer, ExtraCheck, User
 from app.restore import Plan, Restored, comparison, restore
 from app.rules.counters import COUNTING_SINCE_KEY
 from app.seed import seed_api_key, seed_rules
@@ -157,6 +157,7 @@ async def use_every_table(settings: Settings) -> None:
             session.add(
                 User(email=ADMIN, password_hash=await hash_password(PASSWORD), role="admin")
             )
+            session.add(Alert(kind="many_stopped", message=NOTE, details={"rule": NOTE}))
         async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
             allowed = await pay(client, "cust_a", 100)
             assert allowed["outcome"] == "allow"
@@ -503,7 +504,7 @@ def test_an_older_backup_is_brought_up_to_date(own: Settings, tmp_path: Path) ->
     old = save_backup(own, folder=tmp_path / "old")
     assert restore(own, old, yes, folder=tmp_path / "saved")
     # That version had none of these, so there are none to bring back.
-    newer = ("extra_checks", "payment_reviews", "payment_stops")
+    newer = ("alerts", "extra_checks", "payment_reviews", "payment_stops")
     gone: dict[str, list[str]] = {table: [] for table in ("staff_sessions", *newer)}
     assert contents(own) == before | gone
     assert structure(own, tmp_path) == before_structure
