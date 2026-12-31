@@ -12,6 +12,7 @@ from sqlalchemy.dialects.postgresql.asyncpg import AsyncAdapt_asyncpg_connection
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.core import database
+from app.rules.counters import COUNTING_SINCE_KEY
 from tests.test_accounts import new_account, pay
 
 pytestmark = pytest.mark.usefixtures("seeded")
@@ -78,6 +79,8 @@ async def test_an_idle_connection_that_does_not_work_is_replaced(
 async def test_a_payment_takes_four_questions(app: FastAPI, client: AsyncClient) -> None:
     """The API key, saving the event, everything the rules need, and saving the decision. Each one
     more would make every payment slower."""
+    # A Redis that only just started can't answer for the last 24 hours, so PostgreSQL is asked too.
+    await app.state.redis.set(COUNTING_SINCE_KEY, 0)
     asked: list[str] = []
 
     def note(connection: Any, cursor: Any, statement: str, *rest: Any) -> None:
