@@ -89,10 +89,11 @@ Now open <http://localhost:3000>. After a restart of your computer, run
    payments, all of them genuine.
 4. Under "What happened to fraud", choose **Allowed** or **Passed the extra check** to see fraud
    that got through.
-5. Open **Cases**, choose a held payment and take the case, so that colleagues see you are working
-   on it. Compare the payment with what is usual for the customer, add a note, then approve or
-   reject it. If "Several extra checks not passed" is among the reasons, there is a link to those
-   checks.
+5. Open **Cases**. Each customer has one line, whatever the number of payments. Choose one with
+   several, such as "Hold × 3", and take the cases, so that colleagues see you are working on them.
+   Compare each payment with what is usual for the customer, add a note, then approve or reject it.
+   To reject [several at once](#decide-on-cases), tick them on the page of any of them. If "Several
+   extra checks not passed" is among the reasons, there is a link to those checks.
    To see approved payments go out, add `--wait` when you start the simulator. It then keeps
    running, asks what you decided, and shows which payments it would send now.
 6. Open **Accounts** and choose "Payments stopped" to find the customer with the stolen phone.
@@ -122,9 +123,9 @@ rule has checked the past payments, so tests of a rule leave them out.
 
 | Page | What it's for |
 | --- | --- |
-| Overview | Total events, approval rate, blocked amount, open cases |
+| Overview | Total events, approval rate, blocked amount, open cases and how many customers they are from |
 | Transactions | Every event, its decision and the reasons. Mark a payment as fraud or genuine |
-| Cases | Held and blocked payments to approve or reject, with the time left, who is working on each, notes, what is usual for the customer, and what the payment system was told |
+| Cases | Customers with held and blocked payments to approve or reject, with the time left, who is working on them, notes, what is usual for the customer, and what the payment system was told |
 | Alerts | What needed someone's attention, and whether Slack got it |
 | Accounts | Money in and out of each account, who it came from and went to, mule reviews, and stopping a customer's payments |
 | Devices | Who used a device, which of their payments were fraud, and marking it as used for fraud |
@@ -337,6 +338,31 @@ curl -s http://127.0.0.1:8000/v1/payment-stops \
 - Stopping doesn't say that earlier payments were fraud. The client or staff still do that.
 
 This stops one customer's payments, not everyone's.
+
+## Decide on cases
+
+Every held or blocked payment has a case of its own. Staff handle a customer's cases together, so
+under **Cases** each customer with open ones is a single line. The shortest time left comes first,
+and customers with only blocked payments come last. Closed cases have a line for each payment.
+
+- Approving a held payment lets it go ahead, as soon as the payment system
+  [asks](#ask-what-staff-decided). Approving a blocked one only says that it was genuine.
+- A held payment that nobody decides on within 24 hours expires. It can't be approved any more.
+- The page of a case lists the customer's other open payments, and those that were decided or
+  expired in the last 30 days. Tick the ones that were fraud to reject them together, up to 100 at
+  once. Payments are approved one at a time, because each one sends money.
+- Only the payments you ticked are rejected. One that comes in while you are deciding stays open. If
+  a colleague has just decided on one of yours, it is left out, and the page says what they decided.
+- A decision can't be undone, also not for several at once.
+- Taking a case takes all of the customer's open cases, and those that come in while you have them.
+  Only you can then approve or reject them. Colleagues can read them, add notes, or take them over,
+  which the audit log shows. Cases that nobody has taken can be decided at once.
+- They are free again when you give them back or decide on the last one, when your account is
+  disabled, or after 2 hours without a note from you. Change the hours with `CASE_TAKE_HOURS` in
+  `.env`, then restart the API.
+- A note belongs to one payment, so it doesn't show on the customer's others.
+- Cases are together by customer, not by thief. Someone who got into several accounts has a line for
+  each of them. To see those together, look under [Devices](#devices-used-for-fraud).
 
 ## Say how a payment turned out
 
@@ -584,14 +610,6 @@ version of RiskShield is brought up to date.
 - Approval rate is allowed payments ÷ all payments, at the moment of the decision.
   Approving a case later doesn't change it. Payments blocked by a customer's own stop count here
   as blocked.
-- Approving a held payment lets it go ahead, as soon as the payment system
-  [asks](#ask-what-staff-decided). Approving a blocked one only says that it was genuine.
-- A held payment that nobody decides on within 24 hours expires. It can't be approved any more.
-- Only the person who has taken a case can approve or reject it. Colleagues can read it, add notes,
-  or take it over, which the audit log shows. A case nobody has taken can be decided at once.
-- A case is free again when the person who has it gives it back, when their account is disabled, or
-  after 2 hours without a note from them. Change the hours with `CASE_TAKE_HOURS` in `.env`, then
-  restart the API.
 - Five wrong passwords in a row lock an email for up to 15 minutes.
 - Changing your password signs you out on your other devices. A new one needs at least 12
   characters. A wrong current password counts as a wrong sign-in.

@@ -71,6 +71,8 @@ export type Overview = {
   approval_rate: number | null;
   blocked_amount_paise: number;
   open_cases: number;
+  /** How many customers those cases are about. */
+  waiting_customers: number;
 };
 
 export type PaymentTotal = { payments: number; amount_paise: number };

@@ -6,7 +6,12 @@ import { PageHeader } from "@/components/page-header";
 import { QueryView } from "@/components/query-view";
 import { Stat } from "@/components/stat";
 import { Skeleton } from "@/components/ui/skeleton";
-import { formatNumber, formatPaise, formatPercent } from "@/lib/format";
+import {
+  formatCount,
+  formatNumber,
+  formatPaise,
+  formatPercent,
+} from "@/lib/format";
 import { TIME_RANGES } from "@/lib/labels";
 import type { Overview } from "@/lib/types";
 import { useApi } from "@/lib/use-api";
@@ -45,7 +50,10 @@ export function OverviewView() {
         {(data) => (
           <>
             <div className={GRID}>
-              <Stat label="Total events" value={formatNumber(data.total_events)}>
+              <Stat
+                label="Total events"
+                value={formatNumber(data.total_events)}
+              >
                 {formatNumber(data.payments)} of them payments
               </Stat>
               <Stat
@@ -67,7 +75,9 @@ export function OverviewView() {
                 Payments blocked by a rule
               </Stat>
               <Stat label="Open cases" value={formatNumber(data.open_cases)}>
-                From any time.{" "}
+                {data.open_cases > 0
+                  ? `From ${formatCount(data.waiting_customers, "customer")}, at any time.`
+                  : "From any time."}{" "}
                 <Link href="/cases" className="text-link hover:underline">
                   Review cases
                 </Link>

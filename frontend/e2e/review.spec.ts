@@ -116,6 +116,25 @@ test("overview counts real events", async ({ page, request }) => {
   await expect(total).toContainText(/[1-9]/);
   await page.getByLabel("Time range").selectOption("all");
   await expect(page).toHaveURL("/?range=all");
+
+  // Made up, because other tests open and close cases at the same time.
+  const cases = page.getByText("Open cases").locator("../../..");
+  const real = await page.request.get("/api/overview?range=all");
+  const known = await real.json();
+  expect(known.waiting_customers).toBeLessThanOrEqual(known.open_cases);
+  let waiting = {};
+  await page.route("**/api/overview?*", (route) =>
+    route.fulfill({ json: { ...known, ...waiting } }),
+  );
+  for (const [open_cases, waiting_customers, text] of [
+    [17, 12, "17From 12 customers, at any time."],
+    [2, 1, "2From 1 customer, at any time."],
+    [0, 0, "0From any time."],
+  ] as const) {
+    waiting = { open_cases, waiting_customers };
+    await page.reload();
+    await expect(cases).toContainText(text);
+  }
   await page.getByRole("link", { name: "Review cases" }).click();
   await expect(page).toHaveURL("/cases");
 });

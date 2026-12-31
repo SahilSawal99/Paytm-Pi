@@ -419,34 +419,55 @@ async def check_held_payment(client: httpx.AsyncClient, server: Server, report: 
     report("a test message reaches the payment system", works, (told, said()))
 
     key = {"X-API-Key": server.settings["SEED_API_KEY"]}
-    payment = {
-        **decision("cust_held"),
-        "type": "payment",
-        "amount_paise": 2_500_000,
-        "payee_id": "payee_held",
-    }
-    del payment["success"]
-    held = await client.post(
-        "/v1/decisions", json=payment, headers=key | {"Idempotency-Key": uuid4().hex}
-    )
-    question = {"decision_id": held.json()["decision_id"]}
+
+    async def hold(customer: str) -> tuple[str, str]:
+        """The IDs of the decision and the case."""
+        payment = {
+            **decision(customer),
+            "type": "payment",
+            "amount_paise": 2_500_000,
+            "payee_id": "payee_held",
+        }
+        del payment["success"]
+        held = await client.post(
+            "/v1/decisions", json=payment, headers=key | {"Idempotency-Key": uuid4().hex}
+        )
+        decision_id: str = held.json()["decision_id"]
+        found = (await client.get(f"/api/transactions/{decision_id}")).json()
+        return decision_id, found["case"]["id"]
+
+    async def heard(lines: list[str]) -> bool:
+        for _ in range(20):
+            if all(line in said() for line in lines):
+                break
+            await asyncio.sleep(0.5)
+        return all(said().count(line) == 1 for line in lines)
+
+    decision_id, case_id = await hold("cust_held")
+    question = {"decision_id": decision_id}
     before = (await client.post("/v1/staff-decisions", json=question, headers=key)).json()
     left = datetime.fromisoformat(before["decide_by"]) - datetime.now(UTC)
     works = before["status"] == "waiting" and not before["go_ahead"]
     works = works and timedelta(hours=29.9) < left <= timedelta(hours=30)
     report("a held payment waits, for as long as the settings say", works, before)
 
-    found = (await client.get(f"/api/transactions/{question['decision_id']}")).json()
-    await client.post(f"/api/cases/{found['case']['id']}/approve")
-    paid = f"{question['decision_id']}: approved, so the money would be sent now"
-    for _ in range(20):
-        if paid in said():
-            break
-        await asyncio.sleep(0.5)
-    report("it is told when staff approve it, asks, and hears yes", said().count(paid) == 1, said())
+    await client.post(f"/api/cases/{case_id}/approve")
+    works = await heard([f"{decision_id}: approved, so the money would be sent now"])
+    report("it is told when staff approve it, asks, and hears yes", works, said())
     after = (await client.post("/v1/staff-decisions", json=question, headers=key)).json()
     works = after["status"] == "approved" and after["go_ahead"]
     report("asking again gives the same answer", works, after)
+
+    several = [await hold("cust_several") for _ in range(3)]
+    waiting = (await client.get("/api/cases/waiting?page_size=100")).json()["items"]
+    lines = [line["held"] for line in waiting if line["customer_id"] == "cust_several"]
+    chosen = {"case_ids": [case_id for _, case_id in several[:2]]}
+    rejected = await client.post("/api/cases/reject", json=chosen)
+    left = (await client.get(f"/api/cases/{several[2][1]}")).json()
+    works = lines == [3] and rejected.is_success and left["open_cases"] == 1
+    report("a customer's payments are one line, and two are rejected at once", works, rejected.text)
+    works = await heard([f"{each}: rejected, so the money stays" for each, _ in several[:2]])
+    report("the payment system is told about each of the two", works, said())
 
 
 async def flood(
